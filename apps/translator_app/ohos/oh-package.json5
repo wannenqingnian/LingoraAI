@@ -1,0 +1,16 @@
+{
+  "modelVersion": "5.0.8",
+  "name": "lingora_ai",
+  "version": "0.1.0",
+  "description": "Lingora AI HarmonyOS NEXT host",
+  "main": "",
+  "author": "Lingora",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@ohos/flutter_ohos": "file:./har/flutter.har"
+  },
+  "devDependencies": {
+    "@ohos/hvigor": "5.0.8",
+    "@ohos/hvigor-ohos-plugin": "5.0.8"
+  }
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_download_channel">Téléchargements de modèles</string>
+    <string name="model_download_running">Traitement de la file de téléchargement des modèles</string>
+    <string name="share_translated_image">Partager l’image traduite</string>
+    <string name="download_service_running">Le service de téléchargement en arrière-plan est déjà en cours d’exécution.</string>
+    <string name="download_service_start_failed">Impossible de démarrer le service de téléchargement en arrière-plan.</string>
+    <string name="download_service_connect_failed">Impossible de se connecter au service de téléchargement en arrière-plan.</string>
+</resources>

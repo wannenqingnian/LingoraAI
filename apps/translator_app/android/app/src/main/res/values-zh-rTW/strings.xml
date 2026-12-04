@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_download_channel">模型下載</string>
+    <string name="model_download_running">正在處理模型下載佇列</string>
+    <string name="share_translated_image">分享翻譯圖片</string>
+    <string name="download_service_running">背景下載服務已在執行。</string>
+    <string name="download_service_start_failed">無法啟動背景下載服務。</string>
+    <string name="download_service_connect_failed">無法連線至背景下載服務。</string>
+</resources>

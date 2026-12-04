@@ -1,0 +1,29 @@
+.tool-state/
+.tool-cache/
+third_party/
+*.gguf
+*.part
+
+# Build outputs & verification artifacts
+artifacts/
+*.apk
+*.aab
+*.ipa
+
+# Android generated / local / cache
+apps/translator_app/android/.gradle/
+apps/translator_app/android/.kotlin/
+apps/translator_app/android/build/
+apps/translator_app/android/app/.cxx/
+apps/translator_app/android/local.properties
+
+# iOS generated / ephemeral
+apps/translator_app/ios/Flutter/ephemeral/
+apps/translator_app/ios/Flutter/Generated.xcconfig
+apps/translator_app/ios/Flutter/flutter_export_environment.sh
+
+# Python & OS
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

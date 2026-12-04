@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Lingora AI on-device translation"
+    },
+    {
+      "name": "ability_desc",
+      "value": "Native HarmonyOS NEXT Flutter host"
+    },
+    {
+      "name": "ability_label",
+      "value": "Lingora AI"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "录制需要翻译的语音，录音仅在本机处理。"
+    },
+    {
+      "name": "camera_reason",
+      "value": "拍摄需要翻译的图片，图片仅在本机处理。"
+    },
+    {
+      "name": "photo_reason",
+      "value": "从图库选择需要翻译的图片。"
+    },
+    {
+      "name": "photo_write_reason",
+      "value": "把原位翻译后的图片保存到图库。"
+    }
+  ]
+}

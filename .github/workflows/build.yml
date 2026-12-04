@@ -1,0 +1,58 @@
+name: Mobile development builds
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mobile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-24.04
+          - platform: ios
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Fetch pinned Flutter and llama.cpp
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.47.6 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = 5fc346839b5d0eef006ed8404392afb4dfae428d
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch v1.1.0 https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
+          test "$(git -C third_party/llama.cpp rev-parse HEAD)" = 171527522610996f5f0acf12334e185156ca8f44
+      - name: Install Android native toolchain
+        if: matrix.platform == 'android'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          sdkmanager 'platforms;android-36' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          install -d .tool-cache/sherpa-2.0.3
+          curl --fail --silent --show-error --location --retry 3 \
+            https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.3/sherpa-onnx/c-api/c-api.h \
+            --output .tool-cache/sherpa-2.0.3/c-api.h
+          echo '1f738de63a206328253ff471edda96b011fa1bd6f2a028f82967a7761abc2edd  .tool-cache/sherpa-2.0.3/c-api.h' | sha256sum --check
+      - name: Analyze and test Flutter
+        working-directory: apps/translator_app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub --no-fatal-infos
+          flutter test --no-pub
+      - name: Build Android APK
+        if: matrix.platform == 'android'
+        working-directory: apps/translator_app
+        run: flutter build apk --no-pub --debug --target-platform android-arm64
+      - name: Build iOS simulator application
+        if: matrix.platform == 'ios'
+        working-directory: apps/translator_app
+        run: flutter build ios --no-pub --simulator --debug

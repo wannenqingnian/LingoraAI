@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_download_channel">Загрузки моделей</string>
+    <string name="model_download_running">Обработка очереди загрузки моделей</string>
+    <string name="share_translated_image">Поделиться переведённым изображением</string>
+    <string name="download_service_running">Фоновая служба загрузки уже запущена.</string>
+    <string name="download_service_start_failed">Не удалось запустить фоновую службу загрузки.</string>
+    <string name="download_service_connect_failed">Не удалось подключиться к фоновой службе загрузки.</string>
+</resources>

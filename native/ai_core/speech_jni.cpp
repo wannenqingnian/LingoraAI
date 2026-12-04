@@ -1,0 +1,308 @@
+#include <jni.h>
+
+#include <c-api.h>
+
+#include "streaming_asr.h"
+
+#include <array>
+#include <cstdint>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <vector>
+
+#if defined(__ANDROID__)
+
+namespace {
+thread_local std::string speech_error;
+
+std::string read_string(JNIEnv* env, jstring value) {
+    if (value == nullptr) return {};
+    const char* bytes = env->GetStringUTFChars(value, nullptr);
+    if (bytes == nullptr) throw std::runtime_error("Could not read a path argument.");
+    std::string text(bytes);
+    env->ReleaseStringUTFChars(value, bytes);
+    return text;
+}
+
+std::vector<float> read_pcm16(const std::string& path) {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input) throw std::runtime_error("Could not open the recorded audio.");
+    const auto end = input.tellg();
+    if (end <= 0 || end % 2 != 0) {
+        throw std::runtime_error("The recorded audio is not valid 16-bit PCM.");
+    }
+    if (end / 2 > std::numeric_limits<int32_t>::max()) {
+        throw std::runtime_error("The recorded audio is too long.");
+    }
+    input.seekg(0);
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(end));
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), end)) {
+        throw std::runtime_error("Could not read the recorded audio.");
+    }
+    std::vector<float> samples(bytes.size() / 2);
+    for (std::size_t index = 0; index < samples.size(); ++index) {
+        const auto sample = static_cast<std::int16_t>(
+            static_cast<std::uint16_t>(bytes[index * 2]) |
+            (static_cast<std::uint16_t>(bytes[index * 2 + 1]) << 8));
+        samples[index] = static_cast<float>(sample) / 32768.0f;
+    }
+    return samples;
+}
+
+jstring response(JNIEnv* env, const std::string& text) {
+    return env->NewStringUTF(text.c_str());
+}
+
+jbyteArray streaming_update(
+    JNIEnv* env, const std::optional<lingora::StreamingAsrUpdate>& update) {
+    if (!update) return nullptr;
+    const auto size = static_cast<jsize>(update->text.size());
+    const jbyte status = update->is_final ? 1 : 0;
+    auto* bytes = env->NewByteArray(size + 1);
+    if (bytes != nullptr) {
+        env->SetByteArrayRegion(bytes, 0, 1, &status);
+        env->SetByteArrayRegion(
+            bytes, 1, size, reinterpret_cast<const jbyte*>(update->text.data()));
+    }
+    return bytes;
+}
+
+void streaming_error(JNIEnv* env, const char* message) {
+    if (env->ExceptionCheck()) return;
+    const auto type = env->FindClass("java/lang/IllegalStateException");
+    if (type != nullptr) env->ThrowNew(type, message);
+}
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_app_lingora_lingora_1ai_StreamingSpeechCapture_nativeCreate(
+    JNIEnv* env, jobject, jstring encoder, jstring decoder, jstring joiner, jstring tokens) {
+    try {
+        return reinterpret_cast<jlong>(new lingora::StreamingAsr(
+            read_string(env, encoder), read_string(env, decoder),
+            read_string(env, joiner), read_string(env, tokens)));
+    } catch (const std::exception& error) {
+        streaming_error(env, error.what());
+        return 0;
+    }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_lingora_lingora_1ai_StreamingSpeechCapture_nativeAccept(
+    JNIEnv* env, jobject, jlong handle, jshortArray audio, jint count) {
+    try {
+        auto* recognizer = reinterpret_cast<lingora::StreamingAsr*>(handle);
+        if (recognizer == nullptr || audio == nullptr || count <= 0 ||
+            count > lingora::StreamingAsr::sample_rate || count > env->GetArrayLength(audio)) {
+            throw std::invalid_argument("Invalid streaming ASR audio chunk.");
+        }
+        std::vector<jshort> pcm(static_cast<std::size_t>(count));
+        env->GetShortArrayRegion(audio, 0, count, pcm.data());
+        if (env->ExceptionCheck()) return nullptr;
+        std::vector<float> samples(pcm.size());
+        for (std::size_t index = 0; index < samples.size(); ++index) {
+            samples[index] = static_cast<float>(pcm[index]) / 32768.0f;
+        }
+        return streaming_update(env, recognizer->accept(samples.data(), count));
+    } catch (const std::exception& error) {
+        streaming_error(env, error.what());
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_lingora_lingora_1ai_StreamingSpeechCapture_nativeFinish(
+    JNIEnv* env, jobject, jlong handle) {
+    try {
+        auto* recognizer = reinterpret_cast<lingora::StreamingAsr*>(handle);
+        return recognizer == nullptr ? nullptr : streaming_update(env, recognizer->finish());
+    } catch (const std::exception& error) {
+        streaming_error(env, error.what());
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_lingora_lingora_1ai_StreamingSpeechCapture_nativeDestroy(
+    JNIEnv*, jobject, jlong handle) {
+    delete reinterpret_cast<lingora::StreamingAsr*>(handle);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeRecognizeSenseVoice(
+    JNIEnv* env,
+    jobject,
+    jstring model_path,
+    jstring tokens_path,
+    jstring audio_path,
+    jstring language) {
+    const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
+    const SherpaOnnxOfflineStream* stream = nullptr;
+    const SherpaOnnxOfflineRecognizerResult* result = nullptr;
+    try {
+        const auto model = read_string(env, model_path);
+        const auto tokens = read_string(env, tokens_path);
+        const auto audio = read_string(env, audio_path);
+        const auto language_hint = read_string(env, language);
+        if (model.empty() || tokens.empty() || audio.empty()) {
+            throw std::runtime_error("The ASR model, tokens and audio paths are required.");
+        }
+        auto samples = read_pcm16(audio);
+
+        SherpaOnnxOfflineRecognizerConfig config{};
+        config.feat_config.sample_rate = 16000;
+        config.feat_config.feature_dim = 80;
+        config.model_config.sense_voice.model = model.c_str();
+        config.model_config.sense_voice.language =
+            language_hint.empty() ? "auto" : language_hint.c_str();
+        config.model_config.sense_voice.use_itn = 1;
+        config.model_config.tokens = tokens.c_str();
+        config.model_config.provider = "cpu";
+        config.model_config.num_threads = 2;
+        config.decoding_method = "greedy_search";
+
+        recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+        if (recognizer == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not load the SenseVoice model.");
+        }
+        stream = SherpaOnnxCreateOfflineStream(recognizer);
+        if (stream == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not create an ASR stream.");
+        }
+        SherpaOnnxAcceptWaveformOffline(
+            stream,
+            16000,
+            samples.data(),
+            static_cast<int32_t>(samples.size()));
+        SherpaOnnxDecodeOfflineStream(recognizer, stream);
+        result = SherpaOnnxGetOfflineStreamResult(stream);
+        if (result == nullptr || result->text == nullptr || result->text[0] == '\0') {
+            throw std::runtime_error("The ASR model returned an empty transcript.");
+        }
+        const std::string transcript(result->text);
+        SherpaOnnxDestroyOfflineRecognizerResult(result);
+        result = nullptr;
+        SherpaOnnxDestroyOfflineStream(stream);
+        stream = nullptr;
+        SherpaOnnxDestroyOfflineRecognizer(recognizer);
+        recognizer = nullptr;
+        speech_error.clear();
+        return response(env, transcript);
+    } catch (const std::exception& error) {
+        speech_error = error.what();
+        if (result != nullptr) SherpaOnnxDestroyOfflineRecognizerResult(result);
+        if (stream != nullptr) SherpaOnnxDestroyOfflineStream(stream);
+        if (recognizer != nullptr) SherpaOnnxDestroyOfflineRecognizer(recognizer);
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeSpeechError(
+    JNIEnv* env,
+    jobject) {
+    return response(env, speech_error);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeCreateVad(
+    JNIEnv* env,
+    jobject,
+    jstring model_path,
+    jfloat threshold,
+    jfloat minimum_silence_seconds,
+    jfloat minimum_speech_seconds,
+    jint window_size) {
+    try {
+        const auto model = read_string(env, model_path);
+        if (model.empty()) {
+            throw std::runtime_error("The Silero VAD model path is required.");
+        }
+        if (threshold <= 0.0f || threshold >= 1.0f ||
+            minimum_silence_seconds <= 0.0f ||
+            minimum_speech_seconds <= 0.0f ||
+            window_size != 512) {
+            throw std::runtime_error("The Silero VAD configuration is invalid.");
+        }
+        SherpaOnnxVadModelConfig config{};
+        config.silero_vad.model = model.c_str();
+        config.silero_vad.threshold = threshold;
+        config.silero_vad.min_silence_duration = minimum_silence_seconds;
+        config.silero_vad.min_speech_duration = minimum_speech_seconds;
+        config.silero_vad.window_size = window_size;
+        config.silero_vad.max_speech_duration = 30.0f;
+        config.sample_rate = 16000;
+        config.num_threads = 1;
+        config.provider = "cpu";
+        config.debug = 0;
+        const auto* detector = SherpaOnnxCreateVoiceActivityDetector(&config, 60.0f);
+        if (detector == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not load the Silero VAD model.");
+        }
+        speech_error.clear();
+        return reinterpret_cast<jlong>(detector);
+    } catch (const std::exception& error) {
+        speech_error = error.what();
+        return 0;
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeVadAccept(
+    JNIEnv* env,
+    jobject,
+    jlong handle,
+    jshortArray audio,
+    jint length) {
+    auto* detector = reinterpret_cast<const SherpaOnnxVoiceActivityDetector*>(handle);
+    if (detector == nullptr || audio == nullptr || length <= 0) {
+        speech_error = "The Silero VAD handle or audio buffer is invalid.";
+        return -1;
+    }
+    try {
+        const jsize available = env->GetArrayLength(audio);
+        if (length > available || length > 16000 * 30) {
+            throw std::runtime_error("The Silero VAD audio chunk is too large.");
+        }
+        std::vector<jshort> pcm(static_cast<std::size_t>(length));
+        env->GetShortArrayRegion(audio, 0, length, pcm.data());
+        if (env->ExceptionCheck()) throw std::runtime_error("Could not read PCM samples.");
+        for (int32_t offset = 0; offset + 512 <= length; offset += 512) {
+            std::array<float, 512> samples{};
+            for (int32_t index = 0; index < 512; ++index) {
+                samples[static_cast<std::size_t>(index)] =
+                    static_cast<float>(pcm[static_cast<std::size_t>(offset + index)]) /
+                    32768.0f;
+            }
+            SherpaOnnxVoiceActivityDetectorAcceptWaveform(
+                detector, samples.data(), 512);
+        }
+        const int result = SherpaOnnxVoiceActivityDetectorEmpty(detector) == 0
+                               ? 2
+                               : (SherpaOnnxVoiceActivityDetectorDetected(detector) != 0
+                                      ? 1
+                                      : 0);
+        if (result == 2) {
+            SherpaOnnxVoiceActivityDetectorPop(detector);
+        }
+        speech_error.clear();
+        return result;
+    } catch (const std::exception& error) {
+        speech_error = error.what();
+        return -1;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeDestroyVad(
+    JNIEnv*,
+    jobject,
+    jlong handle) {
+    auto* detector = reinterpret_cast<const SherpaOnnxVoiceActivityDetector*>(handle);
+    if (detector != nullptr) {
+        SherpaOnnxDestroyVoiceActivityDetector(detector);
+    }
+}
+
+#endif

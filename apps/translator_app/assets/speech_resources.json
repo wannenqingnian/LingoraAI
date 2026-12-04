@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "resources": [
+    {
+      "id": "sensevoice-small-int8",
+      "name": "SenseVoice Small · INT8",
+      "type": "asr",
+      "publisher": "FunAudioLLM",
+      "engine": "sherpa-onnx",
+      "license": "MIT",
+      "source": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models",
+      "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+      "archive": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8.tar.bz2",
+      "sha256": "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e",
+      "sizeBytes": 163002883,
+      "languages": ["zh", "en", "ja", "ko", "yue"],
+      "verified": true
+    },
+    {
+      "id": "x-asr-zipformer-zh-en-480ms-int8",
+      "name": "X-ASR Zipformer 480 ms · INT8",
+      "type": "asr",
+      "publisher": "X-ASR / k2-fsa",
+      "engine": "sherpa-onnx",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Gilgamesh-J/X-ASR",
+      "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2",
+      "archive": "sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2",
+      "sha256": "fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74",
+      "sizeBytes": 133895136,
+      "languages": ["zh", "en"],
+      "streaming": true,
+      "asrFiles": ["encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt"],
+      "verified": true
+    },
+    {
+      "id": "silero-vad",
+      "name": "Silero VAD",
+      "type": "vad",
+      "publisher": "Silero",
+      "engine": "sherpa-onnx",
+      "license": "MIT",
+      "source": "https://github.com/snakers4/silero-vad",
+      "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+      "file": "silero_vad.onnx",
+      "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+      "sizeBytes": 643854,
+      "languages": ["multilingual"],
+      "verified": true
+    },
+    {
+      "id": "piper-en-us-lexicon",
+      "name": "Piper 美式英语音素词典",
+      "type": "lexicon",
+      "publisher": "Piper / k2-fsa",
+      "engine": "sherpa-onnx",
+      "license": "Apache-2.0 (sherpa-onnx release); upstream word lists retain their notices",
+      "source": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models",
+      "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-en-us.txt",
+      "file": "lexicon-en-us.txt",
+      "sha256": "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a",
+      "sizeBytes": 6305773,
+      "languages": ["en"],
+      "verified": true
+    },
+    {
+      "id": "vits-aishell3-zh-multispeaker",
+      "name": "AISHELL-3 中文 VITS · 男女声",
+      "type": "tts",
+      "publisher": "AISHELL / k2-fsa",
+      "engine": "sherpa-onnx",
+      "license": "Apache-2.0",
+      "source": "https://www.openslr.org/93/",
+      "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-icefall-zh-aishell3.tar.bz2",
+      "archive": "vits-icefall-zh-aishell3.tar.bz2",
+      "sha256": "ab468db3a3308cdd861495e0db2f25d79418a0c00639f74944c7cdf5dd8c6ec1",
+      "sizeBytes": 31559701,
+      "languages": ["zh"],
+      "speakerId": 10,
+      "voices": [
+        {
+          "id": "zh-aishell3-female-10",
+          "name": "AISHELL-3 女声 10",
+          "gender": "female",
+          "speakerId": 10
+        },
+        {
+          "id": "zh-aishell3-male-21",
+          "name": "AISHELL-3 男声 21",
+          "gender": "male",
+          "speakerId": 21
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "vits-ljspeech-en-int8",
+      "name": "LJSpeech 英语 VITS · INT8",
+      "type": "tts",
+      "publisher": "Piper / k2-fsa",
+      "engine": "sherpa-onnx",
+      "license": "Public Domain (LJSpeech); Apache-2.0 (Piper)",
+      "source": "https://keithito.com/LJ-Speech-Dataset/",
+      "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ljspeech-medium-int8.tar.bz2",
+      "archive": "vits-piper-en_US-ljspeech-medium-int8.tar.bz2",
+      "sha256": "24dc3bd77dd48c291e52c297878d3437c9492f245d823d7f6a06c4bbb67f4b6b",
+      "sizeBytes": 21090429,
+      "languages": ["en"],
+      "speakerId": 0,
+      "lexiconResourceId": "piper-en-us-lexicon",
+      "voices": [
+        {
+          "id": "en-ljspeech-female",
+          "name": "LJSpeech 女声",
+          "gender": "female",
+          "speakerId": 0
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "system-tts",
+      "name": "Android system TTS",
+      "type": "tts",
+      "publisher": "Platform",
+      "engine": "android.tts",
+      "license": "Platform",
+      "source": "https://developer.android.com/reference/android/speech/tts/TextToSpeech",
+      "downloadUrl": null,
+      "sha256": "",
+      "sizeBytes": 0,
+      "languages": [],
+      "verified": false
+    }
+  ]
+}

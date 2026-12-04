@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Lingora bundled GGUF translation model",
+  "type": "object",
+  "required": [
+    "id", "name", "publisher", "engine", "format", "license", "source",
+    "sha256", "sizeBytes", "url", "template", "chat", "languages"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+    "name": { "type": "string", "minLength": 1 },
+    "publisher": { "type": "string", "minLength": 1 },
+    "engine": { "const": "llama.cpp" },
+    "format": { "const": "gguf" },
+    "license": { "type": "string", "minLength": 1 },
+    "source": { "type": "string", "pattern": "^https://", "format": "uri" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "sizeBytes": { "type": "integer", "minimum": 1 },
+    "url": { "type": "string", "pattern": "^https://", "format": "uri" },
+    "template": {
+      "type": "string",
+      "allOf": [
+        { "pattern": "\\{target\\}" },
+        { "pattern": "\\{text\\}" }
+      ]
+    },
+    "sourceHint": { "type": "string", "pattern": "\\{source\\}" },
+    "terminologyTemplate": {
+      "type": "string",
+      "allOf": [
+        { "pattern": "\\{target\\}" },
+        { "pattern": "\\{text\\}" },
+        { "pattern": "\\{terms\\}" }
+      ]
+    },
+    "chat": {
+      "type": "object",
+      "required": ["prefix", "suffix"],
+      "additionalProperties": false,
+      "properties": {
+        "prefix": { "type": "string", "minLength": 1 },
+        "suffix": { "type": "string", "minLength": 1 }
+      }
+    },
+    "languages": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$" },
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  }
+}

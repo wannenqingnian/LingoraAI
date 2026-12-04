@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_download_channel">تنزيلات النماذج</string>
+    <string name="model_download_running">جارٍ معالجة قائمة انتظار تنزيل النماذج</string>
+    <string name="share_translated_image">مشاركة الصورة المترجمة</string>
+    <string name="download_service_running">خدمة التنزيل في الخلفية قيد التشغيل بالفعل.</string>
+    <string name="download_service_start_failed">تعذر بدء خدمة التنزيل في الخلفية.</string>
+    <string name="download_service_connect_failed">تعذر الاتصال بخدمة التنزيل في الخلفية.</string>
+</resources>

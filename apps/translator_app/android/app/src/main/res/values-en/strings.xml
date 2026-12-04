@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_download_channel">Model downloads</string>
+    <string name="model_download_running">Processing model download queue</string>
+    <string name="share_translated_image">Share translated image</string>
+    <string name="download_service_running">The background download service is already running.</string>
+    <string name="download_service_start_failed">Unable to start the background download service.</string>
+    <string name="download_service_connect_failed">Unable to connect to the background download service.</string>
+</resources>

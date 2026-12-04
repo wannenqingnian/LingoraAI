@@ -1,0 +1,75 @@
+{
+  "@@locale": "zh",
+  "automaticTranslation": "实时翻译",
+  "automaticTranslationCloud": "开启后，暂停输入时可能将原文发送到已配置的云端服务。",
+  "cloudBlockedOffline": "严格离线模式已阻止云端翻译。",
+  "settings": "设置",
+  "interfaceLanguage": "界面语言",
+  "systemLanguage": "跟随系统",
+  "languageSaveFailed": "无法保存界面语言。",
+  "translationStyle": "翻译风格",
+  "glossary": "术语库",
+  "enableIncognito": "开启无痕模式",
+  "disableIncognito": "关闭无痕模式",
+  "incognitoModeLabel": "{mode} · 无痕",
+  "@incognitoModeLabel": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "translationHistory": "翻译历史",
+  "localTranslation": "本地离线",
+  "cloudTranslation": "云端翻译",
+  "hybridTranslation": "本地优先 · 智能切换",
+  "loadingModelConfig": "正在读取模型配置",
+  "cloudNotConfigured": "未配置云端翻译服务",
+  "localModel": "本地模型",
+  "cloudFallbackLabel": "{model} · 云端备用",
+  "@cloudFallbackLabel": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "cloudFallback": "本地模型不可用时使用云端",
+  "importModel": "导入模型",
+  "reimportModel": "重新导入",
+  "modelCenter": "模型中心",
+  "activeStyle": "风格 · {style}",
+  "@activeStyle": {
+    "placeholders": {
+      "style": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceText": "原文",
+  "targetText": "译文",
+  "autoDetect": "自动识别",
+  "swapLanguages": "交换语言",
+  "chooseSourceLanguage": "选择原文语言",
+  "chooseTargetLanguage": "选择译文语言",
+  "sourceInputHint": "输入或粘贴原文",
+  "speech": "语音",
+  "conversation": "面对面对话",
+  "photoTranslation": "拍照翻译",
+  "stop": "停止",
+  "translate": "翻译",
+  "removeFavorite": "取消收藏",
+  "addFavorite": "收藏译文",
+  "copyTranslation": "复制译文",
+  "speakTranslation": "朗读译文",
+  "resumeSpeech": "继续朗读",
+  "pauseSpeech": "暂停朗读",
+  "stopSpeech": "停止朗读",
+  "shareTranslation": "分享原文和译文",
+  "configureCloud": "请在设置中配置 HTTPS 云端翻译服务。",
+  "configureTranslation": "请从模型中心下载或导入模型，或在设置中配置云端翻译。",
+  "speakSource": "朗读原文",
+  "slowTranslation": "正在加载模型并生成译文。首次推理可能需要较长时间。",
+  "translationMode": "翻译模式",
+  "privacy": "隐私"
+}

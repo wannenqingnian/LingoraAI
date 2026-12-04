@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_download_channel">Modell-Downloads</string>
+    <string name="model_download_running">Modell-Downloadwarteschlange wird verarbeitet</string>
+    <string name="share_translated_image">Übersetztes Bild teilen</string>
+    <string name="download_service_running">Der Hintergrund-Downloaddienst wird bereits ausgeführt.</string>
+    <string name="download_service_start_failed">Der Hintergrund-Downloaddienst konnte nicht gestartet werden.</string>
+    <string name="download_service_connect_failed">Der Hintergrund-Downloaddienst konnte nicht verbunden werden.</string>
+</resources>

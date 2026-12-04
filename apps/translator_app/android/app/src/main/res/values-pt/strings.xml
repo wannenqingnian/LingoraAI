@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_download_channel">Downloads de modelos</string>
+    <string name="model_download_running">Processando a fila de downloads de modelos</string>
+    <string name="share_translated_image">Compartilhar imagem traduzida</string>
+    <string name="download_service_running">O serviço de downloads em segundo plano já está em execução.</string>
+    <string name="download_service_start_failed">Não foi possível iniciar o serviço de downloads em segundo plano.</string>
+    <string name="download_service_connect_failed">Não foi possível conectar ao serviço de downloads em segundo plano.</string>
+</resources>

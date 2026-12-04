@@ -1,0 +1,3 @@
+# Keep Flutter engine and plugin entry points readable for native stack traces.
+-keep ./src/main/ets/entryability
+-keep ./src/main/ets/plugins

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_download_channel">モデルのダウンロード</string>
+    <string name="model_download_running">モデルのダウンロードキューを処理しています</string>
+    <string name="share_translated_image">翻訳画像を共有</string>
+    <string name="download_service_running">バックグラウンドダウンロードサービスはすでに実行中です。</string>
+    <string name="download_service_start_failed">バックグラウンドダウンロードサービスを開始できませんでした。</string>
+    <string name="download_service_connect_failed">バックグラウンドダウンロードサービスに接続できませんでした。</string>
+</resources>
