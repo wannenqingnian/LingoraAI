@@ -4,15 +4,18 @@
 
 ## 2026-12-04：Android 最终交付复核
 
-- 应用界面已覆盖简体中文、繁体中文、英语、日语、韩语、法语、德语、西班牙语、俄语、阿拉伯语和葡萄牙语共 11 种语言。非简体中文目录包含 877 条已生成或人工校正的简体中文键，语言名称使用固定提交的 Unicode CLDR 数据，并继续保留可人工覆盖的审校文件。
+- 应用界面已覆盖简体中文、繁体中文、英语、日语、韩语、法语、德语、西班牙语、俄语、阿拉伯语和葡萄牙语共 11 种语言。非简体中文目录包含 900 条已生成或人工校正的简体中文键，语言名称使用固定提交的 Unicode CLDR 数据，并继续保留可人工覆盖的审校文件。
+- 外观与主题页的全部控件、主题名称、快捷提示和错误说明已进入离线本地化目录。系统 `zh-Hans-CN`、`zh-Hant-TW` 分别解析为简体与繁体中文，手动语言选择优先于系统语言；Android 14 x86_64 模拟器已分别验证系统英文、系统简中、系统繁中及系统繁中下手动选择简中。证据为 [系统英文](artifacts/android/lingora-english-final.png)、[系统简体中文](artifacts/android/lingora-zhcn-final.png)、[系统繁体中文](artifacts/android/lingora-zhtw-final.png) 和 [手动简体中文](artifacts/android/lingora-manual-zhcn.png)。
+- 液态玻璃卡片不再无条件执行逐卡片实时高斯模糊。新增持久化的「实时模糊」开关，默认关闭以优先保证滚动流畅，打开后才创建背景模糊；Material Design 3、备份恢复及版本 14 数据库升级均有回归覆盖。实机状态见 [实时模糊开关](artifacts/android/lingora-settings-blur-on.png)。
+- 首页已删除本地模型卡片以及「模型中心」「翻译风格」「液态玻璃」三个横向文字快捷标签，只保留紧凑的翻译可用状态。模型管理仍可从设置页进入；术语库入口位于顶部工具栏。输入框标题栏固定提供「翻译风格」「粘贴」「清空」三个图标，无文本时清空按钮禁用，有文本时可一键清除。内置风格包括智能自然、日常口语、商务正式、学术专业、新闻报道、文学表达、旅行交流、网络用语、简洁直译和自定义风格。证据为 [新主界面](artifacts/android/lingora-main-icons-final.png)、[输入状态](artifacts/android/lingora-main-icons-filled.png) 和 [内置风格](artifacts/android/lingora-style-menu-final.png)。
 - 硬件与资源摘要中的 Core、RAM、存储、电量、温度、线程、上下文、FPS、热保护、低电量原因和本地离线优先说明已补齐本地化。Android 14 x86_64 模拟器以韩语复查且不再显示中文回退，阿拉伯语 RTL 与日语也已抽查。
 - 图片翻译的旧半透明灰底已替换为不透明深蓝面板、白色粗体文字和青绿色描边。真实 PP-OCRv6 与 Hy-MT3 流程生成的三行译文不再与原文混排，导出图保持同一样式。证据为 [最终覆盖界面](artifacts/android/lingora-final-ocr-complete.png)、[最终导出图](artifacts/android/lingora-final-ocr-export.png)、[界面结构](artifacts/android/lingora-final-ocr-complete.xml)、[韩语设置](artifacts/android/lingora-final3-settings-ko.png) 和 [韩语硬件摘要](artifacts/android/lingora-final4-settings-ko-hardware.png)。
 - 在线翻译已接入 Google Cloud Translation、微软 Azure Translator（Bing 对应服务）、百度翻译、DeepL API Free / Pro 和自定义 HTTPS。各渠道的请求鉴权、语言代码映射、响应解析、取消和严格离线拦截通过模拟服务测试。由于没有用户账号凭据，Google、Azure/Bing 和百度真实账户调用尚未联调。
-- 全量 Flutter 测试以单文件单并发执行，27/27 个测试文件、101 个用例全部通过。静态分析为 0 error、4 info。记录见 [全量测试](artifacts/android/flutter-test-per-file-final.log)、[静态分析](artifacts/android/dart-analyze-final.log) 和 [APK 校验](artifacts/android/final-apk-verification.log)。
-- x86_64 AOT APK 为 69,640,094 字节，SHA-256 为 `45BBFCB5D7BB13EDFE4052C8F9744AA9C9BC64F2C46C5544ADBC1AE319BD849E`。ARM64 AOT APK 为 63,001,942 字节，SHA-256 为 `030038C75323B81B805E24D1FFDAC6D117DEAEC233992306A0743441C26088A6`。两包均通过 APK v2 签名和 `zipalign -c -p 4`，包内 GGUF、ONNX、SafeTensors 与 TFLite 权重数量均为 0，并使用仅供安装测试的 Android Debug 证书。
+- 全量 Flutter 测试以单文件单并发执行，28/28 个测试文件、110 个用例全部通过。一次性批量启动时偶发测试宿主连接关闭，逐文件结果与单独重试记录均保留；`ocr_image_viewport_test.dart` 的一次加载连接关闭经原文件重跑通过。静态分析为 0 error、4 info。记录见 [全量测试](artifacts/android/flutter-test-per-file-final-2026-12-04.log)、[静态分析](artifacts/android/dart-analyze-final-2026-12-04.log) 和 [APK 校验](artifacts/android/final-apk-verification-2026-12-04.log)。
+- x86_64 AOT APK 为 69,773,438 字节，SHA-256 为 `C198EB52DFE530E35D12AD5F2F97F886C3AB91ACD1E5A79C6E5F30155E6FE460`。ARM64 AOT APK 为 63,135,286 字节，SHA-256 为 `3643E8FCAD9A5E3D4EAB909CBC9070E4C87F6AAFA9CC0A2D8010A1445997F2FA`。两包均通过 APK v2 签名和 `zipalign -c -p 4`，包内 GGUF、ONNX、SafeTensors 与 TFLite 权重数量均为 0，并使用仅供安装测试的 Android Debug 证书。
 - x86_64 APK 已在 Android 14 模拟器安装运行。ARM64 APK 已完成构建、架构和包结构校验，尚未在真实 ARM64 手机运行。iOS 与 HarmonyOS NEXT 未在本 Windows 环境完成平台构建和真机验收。
-- 已清理旧 Argos 运行环境与缓存、Hy-MT3 界面翻译中间提示词、临时 Git 探测脚本和 Flutter 生成 `build` 目录，共释放 8,105,483,322 字节（约 7.55 GiB）。官方 Hy-MT3 权重、`.tool-cache`、源码、许可证、最终 APK 和全部 `artifacts` 验收证据均保留。
-- 当前仍未完成或未验证的范围包括 GLM-OCR 真实模型推理、HunyuanOCR/MiniCPM-OCR/Surya 接入、复杂版面与表格、高质量 Inpainting、连续移动相机长时识别、Android 真机功耗/温度/NPU/GPU/长时同传、商店发布证书、三家在线服务的真实账号联调、正式远程模型目录、iOS 构建与设备验收、HarmonyOS NEXT 原生 HAP 和设备验收，以及 877 条本地化文案在全部语种下的专业母语审校。
+- 本轮清理了 Flutter `build`、Android `.cxx`、`.dart_tool/flutter_build` 和 Gradle 工作区缓存，共释放 4,861,022,716 字节（约 4.53 GiB），工作区降至约 3.56 GiB。官方模型开发缓存、`.tool-cache`、源码、许可证、最终 APK 和全部 `artifacts` 验收证据均保留。
+- 当前仍未完成或未验证的范围包括 GLM-OCR 真实模型推理、HunyuanOCR/MiniCPM-OCR/Surya 接入、复杂版面与表格、高质量 Inpainting、连续移动相机长时识别、Android 真机功耗/温度/NPU/GPU/长时同传、商店发布证书、三家在线服务的真实账号联调、正式远程模型目录、iOS 构建与设备验收、HarmonyOS NEXT 原生 HAP 和设备验收，以及 900 条本地化文案在全部语种下的专业母语审校。
 - 语音方向已接入 SenseVoice、Zipformer、Silero VAD 和 VITS/Piper，但 Qwen3-ASR、Whisper、Fun-ASR-Nano、Kokoro、Supertonic、Matcha 尚未接入。GTCRN/RNNoise 降噪、WebRTC AEC、蓝牙耳机和嘈杂环境长时稳定性仍需实现或真机验收。
 
 ## Android GLM-OCR 实验性复核

@@ -84,6 +84,38 @@ void main() {
     }
   });
 
+  test('theme controls use reviewed labels in every interface locale', () {
+    const labels = [
+      '外观与主题',
+      '可用',
+      '未就绪',
+      '液态玻璃',
+      '冷矿灰分层、柔和圆角与高可读性',
+      '深青绿',
+      '深海蓝',
+      '矿石靛',
+      '琥珀金',
+      '绯樱红',
+      '浅色',
+      '深色',
+      '主题色',
+      '明暗模式',
+      '跟随系统外观',
+      '实时模糊',
+      '为玻璃卡片启用背景模糊；关闭可提高滚动流畅度',
+    ];
+    for (final locale in locales) {
+      final key = locale.scriptCode == 'Hant' ? 'zh_Hant' : locale.languageCode;
+      for (final label in labels) {
+        final translated = uiTranslations[key]?[label];
+        expect(translated, isNotEmpty, reason: '$key: $label');
+        if (key != 'zh_Hant') {
+          expect(translated, isNot(label), reason: '$key: $label');
+        }
+      }
+    }
+  });
+
   test('language names use the active interface locale', () {
     UiText.activateLocale(const Locale('ar'));
     expect(languageName('zh', 'Chinese'), 'الصينية المبسطة');

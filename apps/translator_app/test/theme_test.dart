@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lingora_ai/app_theme.dart';
@@ -22,45 +24,94 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const LingoraApp());
-    expect(find.text('液态玻璃'), findsOneWidget);
+    expect(find.text('液态玻璃'), findsNothing);
+    expect(find.byIcon(Icons.auto_awesome_outlined), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
 
     await tester.tap(find.byTooltip('外观与主题'));
     await tester.pumpAndSettle();
 
     expect(find.text('Material Design 3'), findsOneWidget);
     expect(find.text('液态玻璃'), findsAtLeastNWidgets(1));
+    expect(find.text('实时模糊'), findsOneWidget);
+
+    await tester.tap(find.byType(SwitchListTile).last);
+    await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsWidgets);
 
     await tester.tap(find.text('Material Design 3'));
     await tester.pumpAndSettle();
+    expect(find.byType(BackdropFilter), findsNothing);
 
-    // Dismiss sheet and confirm the active style chip updated to MD3.
+    // Dismiss sheet and confirm the top-bar theme icon reflects MD3.
     Navigator.of(tester.element(find.byType(LingoraThemePicker))).pop();
     await tester.pumpAndSettle();
-    expect(find.text('Material Design 3'), findsOneWidget);
+    expect(find.byIcon(Icons.palette_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.auto_awesome_outlined), findsNothing);
   });
 
-  test('HistoryStore persists, backs up, restores, and resets theme settings', () async {
-    final store = await HistoryStore.open(
-      factory: databaseFactoryFfiNoIsolate,
-      path: inMemoryDatabasePath,
+  test(
+    'HistoryStore persists, backs up, restores, and resets theme settings',
+    () async {
+      final store = await HistoryStore.open(
+        factory: databaseFactoryFfiNoIsolate,
+        path: inMemoryDatabasePath,
+      );
+      addTearDown(store.close);
+
+      expect(await store.themeSettings(), defaultAppThemeSettings);
+
+      const custom = (
+        style: AppThemeStyle.material3,
+        mode: ThemeMode.dark,
+        accent: AppAccentPalette.ocean,
+        glassBlurEnabled: true,
+      );
+      await store.setThemeSettings(custom);
+      expect(await store.themeSettings(), custom);
+
+      final backup = await store.exportBackup();
+      await store.deleteAllUserData();
+      expect(await store.themeSettings(), defaultAppThemeSettings);
+
+      await store.restoreBackup(backup);
+      expect(await store.themeSettings(), custom);
+    },
+  );
+
+  test('upgrades version 14 databases with live blur disabled', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'lingora-theme-migration-',
     );
-    addTearDown(store.close);
+    addTearDown(() => directory.delete(recursive: true));
+    final path = '${directory.path}/history.db';
 
-    expect(await store.themeSettings(), defaultAppThemeSettings);
-
-    const custom = (
-      style: AppThemeStyle.material3,
-      mode: ThemeMode.dark,
-      accent: AppAccentPalette.ocean,
+    final created = await HistoryStore.open(
+      factory: databaseFactoryFfi,
+      path: path,
     );
-    await store.setThemeSettings(custom);
-    expect(await store.themeSettings(), custom);
+    await created.close();
 
-    final backup = await store.exportBackup();
-    await store.deleteAllUserData();
-    expect(await store.themeSettings(), defaultAppThemeSettings);
+    final previous = await databaseFactoryFfi.openDatabase(path);
+    await previous.execute(
+      'ALTER TABLE app_settings DROP COLUMN glass_blur_enabled',
+    );
+    await previous.setVersion(14);
+    await previous.close();
 
-    await store.restoreBackup(backup);
-    expect(await store.themeSettings(), custom);
+    final migrated = await HistoryStore.open(
+      factory: databaseFactoryFfi,
+      path: path,
+    );
+    addTearDown(migrated.close);
+    expect((await migrated.themeSettings()).glassBlurEnabled, isFalse);
+
+    await migrated.setThemeSettings((
+      style: AppThemeStyle.liquidGlass,
+      mode: ThemeMode.system,
+      accent: AppAccentPalette.jade,
+      glassBlurEnabled: true,
+    ));
+    expect((await migrated.themeSettings()).glassBlurEnabled, isTrue);
   });
 }

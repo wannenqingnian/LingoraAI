@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
+import 'package:flutter/widgets.dart' as widgets;
 
 import 'app_theme.dart';
 import 'cloud_translation_provider.dart';
@@ -545,7 +546,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             for (final entry in interfaceLanguages.entries)
                               DropdownMenuItem(
                                 value: entry.key,
-                                child: Text(entry.value),
+                                child: widgets.Text(entry.value),
                               ),
                           ],
                           onChanged: _updating || _interfaceLanguage == null
@@ -566,70 +567,70 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   LingoraSurface(
                     child: Column(
-                    children: [
-                      const ListTile(
-                        leading: Icon(Icons.offline_bolt_outlined),
-                        title: Text('本地离线优先'),
-                        subtitle: Text('文本翻译使用设备上的 Hy-MT3 权重。'),
-                      ),
-                      FutureBuilder<bool>(
-                        future: _recording,
-                        builder: (context, snapshot) => SwitchListTile(
-                          secondary: const Icon(Icons.history),
-                          title: const Text('保存翻译历史'),
-                          subtitle: const Text('关闭后不保存新产生的文本记录。'),
-                          value: snapshot.data ?? false,
-                          onChanged: _updating || !snapshot.hasData
-                              ? null
-                              : _setRecording,
+                      children: [
+                        const ListTile(
+                          leading: Icon(Icons.offline_bolt_outlined),
+                          title: Text('本地离线优先'),
+                          subtitle: Text('文本翻译使用设备上的 Hy-MT3 权重。'),
                         ),
-                      ),
-                      FutureBuilder<MaintenanceSettings>(
-                        future: _maintenance,
-                        builder: (context, snapshot) => SwitchListTile(
-                          secondary: const Icon(Icons.wifi_off_outlined),
-                          title: const Text('严格离线模式'),
-                          subtitle: const Text('阻止模型目录、模型文件及其他网络请求。'),
-                          value: snapshot.data?.strictOffline ?? false,
-                          onChanged: _updating || !snapshot.hasData
-                              ? null
-                              : _setStrictOffline,
+                        FutureBuilder<bool>(
+                          future: _recording,
+                          builder: (context, snapshot) => SwitchListTile(
+                            secondary: const Icon(Icons.history),
+                            title: const Text('保存翻译历史'),
+                            subtitle: const Text('关闭后不保存新产生的文本记录。'),
+                            value: snapshot.data ?? false,
+                            onChanged: _updating || !snapshot.hasData
+                                ? null
+                                : _setRecording,
+                          ),
                         ),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.backup_outlined),
-                        title: const Text('导出本地备份'),
-                        subtitle: const Text('包含历史、收藏、术语和设置'),
-                        trailing: const Icon(Icons.chevron_right),
-                        enabled: !_updating,
-                        onTap: _exportBackup,
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.settings_backup_restore),
-                        title: const Text('恢复本地备份'),
-                        subtitle: const Text('完整校验后才原子替换现有数据'),
-                        trailing: const Icon(Icons.chevron_right),
-                        enabled: !_updating,
-                        onTap: _restoreBackup,
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.delete_forever_outlined),
-                        title: const Text('删除全部个人数据'),
-                        subtitle: const Text('保留已下载 AI 模型和运行库'),
-                        enabled: !_updating,
-                        onTap: _deleteAllData,
-                      ),
-                    ],
+                        FutureBuilder<MaintenanceSettings>(
+                          future: _maintenance,
+                          builder: (context, snapshot) => SwitchListTile(
+                            secondary: const Icon(Icons.wifi_off_outlined),
+                            title: const Text('严格离线模式'),
+                            subtitle: const Text('阻止模型目录、模型文件及其他网络请求。'),
+                            value: snapshot.data?.strictOffline ?? false,
+                            onChanged: _updating || !snapshot.hasData
+                                ? null
+                                : _setStrictOffline,
+                          ),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.backup_outlined),
+                          title: const Text('导出本地备份'),
+                          subtitle: const Text('包含历史、收藏、术语和设置'),
+                          trailing: const Icon(Icons.chevron_right),
+                          enabled: !_updating,
+                          onTap: _exportBackup,
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.settings_backup_restore),
+                          title: const Text('恢复本地备份'),
+                          subtitle: const Text('完整校验后才原子替换现有数据'),
+                          trailing: const Icon(Icons.chevron_right),
+                          enabled: !_updating,
+                          onTap: _restoreBackup,
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.delete_forever_outlined),
+                          title: const Text('删除全部个人数据'),
+                          subtitle: const Text('保留已下载 AI 模型和运行库'),
+                          enabled: !_updating,
+                          onTap: _deleteAllData,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 20),
-                LingoraSectionHeader(
-                  title: strings.translationMode,
-                  icon: Icons.cloud_sync_outlined,
-                ),
-                LingoraSurface(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
+                  const SizedBox(height: 20),
+                  LingoraSectionHeader(
+                    title: strings.translationMode,
+                    icon: Icons.cloud_sync_outlined,
+                  ),
+                  LingoraSurface(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SegmentedButton<TranslationMode>(
@@ -750,15 +751,15 @@ class _SettingsPageState extends State<SettingsPage> {
                         ],
                       ],
                     ),
-                ),
-                const SizedBox(height: 20),
-                const LingoraSectionHeader(
-                  title: '硬件与资源调度',
-                  icon: Icons.speed_rounded,
-                ),
-                LingoraSurface(
-                  padding: const EdgeInsets.all(16),
-                  child: resources == null || device == null
+                  ),
+                  const SizedBox(height: 20),
+                  const LingoraSectionHeader(
+                    title: '硬件与资源调度',
+                    icon: Icons.speed_rounded,
+                  ),
+                  LingoraSurface(
+                    padding: const EdgeInsets.all(16),
+                    child: resources == null || device == null
                         ? const Text('正在检测 CPU、内存、存储、电量与温度…')
                         : Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -822,201 +823,201 @@ class _SettingsPageState extends State<SettingsPage> {
                               Text(resources.explanation),
                             ],
                           ),
-                ),
-                const SizedBox(height: 20),
-                const LingoraSectionHeader(
-                  title: '模型与资源',
-                  icon: Icons.memory_rounded,
-                ),
-                LingoraSurface(
-                  child: Column(
-                    children: [
-                      ListTile(
-                        leading: const Icon(Icons.memory),
-                        title: Text(widget.modelName),
-                        subtitle: Text(
-                          widget.modelInstalled ? '已安装 · llama.cpp' : '未安装',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: widget.onOpenModelCenter,
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.apps_outlined),
-                        title: const Text('AI 模型与离线资源'),
-                        subtitle: const Text('签名目录、按需下载、依赖安装、更新与回滚'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                ModelCatalogPage(store: widget.store),
+                  ),
+                  const SizedBox(height: 20),
+                  const LingoraSectionHeader(
+                    title: '模型与资源',
+                    icon: Icons.memory_rounded,
+                  ),
+                  LingoraSurface(
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.memory),
+                          title: Text(widget.modelName),
+                          subtitle: Text(
+                            widget.modelInstalled ? '已安装 · llama.cpp' : '未安装',
                           ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: widget.onOpenModelCenter,
                         ),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.developer_board_outlined),
-                        title: const Text('推理引擎管理'),
-                        subtitle: const Text('版本、Git Commit、上游更新与模型兼容性'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                            builder: (_) => const EngineManagerPage(),
-                          ),
-                        ),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.menu_book_outlined),
-                        title: const Text('术语库与翻译记忆'),
-                        subtitle: const Text('管理术语、固定译法和导入导出'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: widget.onOpenGlossary,
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.tune),
-                        title: const Text('翻译风格'),
-                        subtitle: const Text('调整语气、领域、受众与固定译法'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: widget.onOpenStyle,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 20),
-                const LingoraSectionHeader(
-                  title: '语音与识别',
-                  icon: Icons.graphic_eq_rounded,
-                ),
-                LingoraSurface(
-                  child: Column(
-                    children: [
-                      _resource(
-                        Icons.graphic_eq,
-                        'Silero VAD',
-                        _vadInstalled,
-                        '语音活动检测',
-                      ),
-                      _resource(
-                        Icons.record_voice_over,
-                        'ASR 识别模型',
-                        _asrInstalled,
-                        '安装后才能生成识别文本',
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.record_voice_over_outlined),
-                        title: const Text('本地 TTS 音色'),
-                        subtitle: Text(
-                          _localVoices.isEmpty
-                              ? '未安装 · 在模型中心按需下载 On-device VITS'
-                              : '${_localVoices.length} 个可选音色 · sherpa-onnx · 严格离线可用',
-                        ),
-                        trailing: TextButton(
-                          onPressed: widget.onOpenModelCenter,
-                          child: const Text('管理'),
-                        ),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.volume_up_outlined),
-                        title: const Text('系统 TTS 备用'),
-                        subtitle: Text(
-                          _systemOfflineTts == true
-                              ? '检测到中文离线音色 · 可作本地模型备用'
-                              : '未确认离线音色 · 严格离线时禁止朗读',
-                        ),
-                        trailing: TextButton(
-                          onPressed: _testTts,
-                          child: const Text('测试'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_ttsPreferences case final preferences?) ...[
-                  const SizedBox(height: 12),
-                  _voiceSelector(preferences),
-                  Text(
-                    '语速 ${preferences.rate.toStringAsFixed(1)}× · '
-                    '音量 ${(preferences.volume * 100).round()}%',
-                  ),
-                  Slider(
-                    value: preferences.rate,
-                    min: 0.5,
-                    max: 2,
-                    divisions: 15,
-                    label: '${preferences.rate.toStringAsFixed(1)}×',
-                    onChanged: _updating
-                        ? null
-                        : (value) => setState(
-                            () => _ttsPreferences = (
-                              rate: value,
-                              volume: preferences.volume,
-                              autoSpeak: preferences.autoSpeak,
-                              voice: preferences.voice,
+                        ListTile(
+                          leading: const Icon(Icons.apps_outlined),
+                          title: const Text('AI 模型与离线资源'),
+                          subtitle: const Text('签名目录、按需下载、依赖安装、更新与回滚'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  ModelCatalogPage(store: widget.store),
                             ),
                           ),
-                    onChangeEnd: (value) => _saveTts((
-                      rate: value,
-                      volume: preferences.volume,
-                      autoSpeak: preferences.autoSpeak,
-                      voice: preferences.voice,
-                    )),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.developer_board_outlined),
+                          title: const Text('推理引擎管理'),
+                          subtitle: const Text('版本、Git Commit、上游更新与模型兼容性'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => const EngineManagerPage(),
+                            ),
+                          ),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.menu_book_outlined),
+                          title: const Text('术语库与翻译记忆'),
+                          subtitle: const Text('管理术语、固定译法和导入导出'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: widget.onOpenGlossary,
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.tune),
+                          title: const Text('翻译风格'),
+                          subtitle: const Text('调整语气、领域、受众与固定译法'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: widget.onOpenStyle,
+                        ),
+                      ],
+                    ),
                   ),
-                  Slider(
-                    value: preferences.volume,
-                    label: '${(preferences.volume * 100).round()}%',
-                    onChanged: _updating
-                        ? null
-                        : (value) => setState(
-                            () => _ttsPreferences = (
+                  const SizedBox(height: 20),
+                  const LingoraSectionHeader(
+                    title: '语音与识别',
+                    icon: Icons.graphic_eq_rounded,
+                  ),
+                  LingoraSurface(
+                    child: Column(
+                      children: [
+                        _resource(
+                          Icons.graphic_eq,
+                          'Silero VAD',
+                          _vadInstalled,
+                          '语音活动检测',
+                        ),
+                        _resource(
+                          Icons.record_voice_over,
+                          'ASR 识别模型',
+                          _asrInstalled,
+                          '安装后才能生成识别文本',
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.record_voice_over_outlined),
+                          title: const Text('本地 TTS 音色'),
+                          subtitle: Text(
+                            _localVoices.isEmpty
+                                ? '未安装 · 在模型中心按需下载 On-device VITS'
+                                : '${_localVoices.length} 个可选音色 · sherpa-onnx · 严格离线可用',
+                          ),
+                          trailing: TextButton(
+                            onPressed: widget.onOpenModelCenter,
+                            child: const Text('管理'),
+                          ),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.volume_up_outlined),
+                          title: const Text('系统 TTS 备用'),
+                          subtitle: Text(
+                            _systemOfflineTts == true
+                                ? '检测到中文离线音色 · 可作本地模型备用'
+                                : '未确认离线音色 · 严格离线时禁止朗读',
+                          ),
+                          trailing: TextButton(
+                            onPressed: _testTts,
+                            child: const Text('测试'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_ttsPreferences case final preferences?) ...[
+                    const SizedBox(height: 12),
+                    _voiceSelector(preferences),
+                    Text(
+                      '语速 ${preferences.rate.toStringAsFixed(1)}× · '
+                      '音量 ${(preferences.volume * 100).round()}%',
+                    ),
+                    Slider(
+                      value: preferences.rate,
+                      min: 0.5,
+                      max: 2,
+                      divisions: 15,
+                      label: '${preferences.rate.toStringAsFixed(1)}×',
+                      onChanged: _updating
+                          ? null
+                          : (value) => setState(
+                              () => _ttsPreferences = (
+                                rate: value,
+                                volume: preferences.volume,
+                                autoSpeak: preferences.autoSpeak,
+                                voice: preferences.voice,
+                              ),
+                            ),
+                      onChangeEnd: (value) => _saveTts((
+                        rate: value,
+                        volume: preferences.volume,
+                        autoSpeak: preferences.autoSpeak,
+                        voice: preferences.voice,
+                      )),
+                    ),
+                    Slider(
+                      value: preferences.volume,
+                      label: '${(preferences.volume * 100).round()}%',
+                      onChanged: _updating
+                          ? null
+                          : (value) => setState(
+                              () => _ttsPreferences = (
+                                rate: preferences.rate,
+                                volume: value,
+                                autoSpeak: preferences.autoSpeak,
+                                voice: preferences.voice,
+                              ),
+                            ),
+                      onChangeEnd: (value) => _saveTts((
+                        rate: preferences.rate,
+                        volume: value,
+                        autoSpeak: preferences.autoSpeak,
+                        voice: preferences.voice,
+                      )),
+                    ),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.volume_up_outlined),
+                      title: const Text('翻译后自动朗读'),
+                      subtitle: const Text('语音、图片和面对面对话译文完成后朗读'),
+                      value: preferences.autoSpeak,
+                      onChanged: _updating
+                          ? null
+                          : (enabled) => _saveTts((
                               rate: preferences.rate,
-                              volume: value,
-                              autoSpeak: preferences.autoSpeak,
+                              volume: preferences.volume,
+                              autoSpeak: enabled,
                               voice: preferences.voice,
-                            ),
-                          ),
-                    onChangeEnd: (value) => _saveTts((
-                      rate: preferences.rate,
-                      volume: value,
-                      autoSpeak: preferences.autoSpeak,
-                      voice: preferences.voice,
-                    )),
+                            )),
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  const LingoraSectionHeader(
+                    title: '图片翻译',
+                    icon: Icons.document_scanner_outlined,
                   ),
-                  SwitchListTile(
-                    secondary: const Icon(Icons.volume_up_outlined),
-                    title: const Text('翻译后自动朗读'),
-                    subtitle: const Text('语音、图片和面对面对话译文完成后朗读'),
-                    value: preferences.autoSpeak,
-                    onChanged: _updating
-                        ? null
-                        : (enabled) => _saveTts((
-                            rate: preferences.rate,
-                            volume: preferences.volume,
-                            autoSpeak: enabled,
-                            voice: preferences.voice,
-                          )),
+                  LingoraSurface(
+                    child: _resource(
+                      Icons.document_scanner_outlined,
+                      'PP-OCRv6 Small',
+                      _ocrInstalled,
+                      '文字检测、方向分类与识别',
+                    ),
                   ),
+                  if (_status case final status?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: Text(status),
+                    ),
                 ],
-                const SizedBox(height: 20),
-                const LingoraSectionHeader(
-                  title: '图片翻译',
-                  icon: Icons.document_scanner_outlined,
-                ),
-                LingoraSurface(
-                  child: _resource(
-                    Icons.document_scanner_outlined,
-                    'PP-OCRv6 Small',
-                    _ocrInstalled,
-                    '文字检测、方向分类与识别',
-                  ),
-                ),
-                if (_status case final status?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 16),
-                    child: Text(status),
-                  ),
-              ],
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }

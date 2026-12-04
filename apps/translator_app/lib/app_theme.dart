@@ -52,12 +52,14 @@ typedef AppThemeSettings = ({
   AppThemeStyle style,
   ThemeMode mode,
   AppAccentPalette accent,
+  bool glassBlurEnabled,
 });
 
 const AppThemeSettings defaultAppThemeSettings = (
   style: AppThemeStyle.liquidGlass,
   mode: ThemeMode.system,
   accent: AppAccentPalette.jade,
+  glassBlurEnabled: false,
 );
 
 ThemeMode themeModeFromStorage(String? value) => switch (value) {
@@ -75,7 +77,7 @@ String themeModeToStorage(ThemeMode mode) => switch (mode) {
 /// Design tokens attached to [ThemeData] so every screen adapts seamlessly.
 ///
 /// Mirrors the FakeGPS-next Atlas / LiquidGlassModifier optical parameters:
-/// - BlurRadius = 14.0
+/// - Optional BlurRadius = 14.0
 /// - Thin surface tint (0.38 light / 0.32 dark) + subtle optical primary accent
 /// - Crisp directional specular highlight rim + soft outer shadow
 @immutable
@@ -338,6 +340,7 @@ final class LingoraTheme {
     required AppThemeStyle style,
     required AppAccentPalette accent,
     required Brightness brightness,
+    bool glassBlurEnabled = false,
   }) {
     final isDark = brightness == Brightness.dark;
     final isGlass = style == AppThemeStyle.liquidGlass;
@@ -352,7 +355,7 @@ final class LingoraTheme {
       panelRadius: 18,
       barRadius: 36,
       pillRadius: 999,
-      glassBlurSigma: isGlass ? 14 : 0,
+      glassBlurSigma: isGlass && glassBlurEnabled ? 14 : 0,
       glassTint: container.withValues(alpha: isDark ? 0.32 : 0.42),
       glassElevatedTint: (isDark ? const Color(0xFF232426) : Colors.white)
           .withValues(alpha: isDark ? 0.40 : 0.56),
@@ -382,6 +385,7 @@ final class LingoraTheme {
     required AppThemeStyle style,
     required AppAccentPalette accent,
     required Brightness brightness,
+    bool glassBlurEnabled = false,
   }) {
     final isDark = brightness == Brightness.dark;
     final isGlass = style == AppThemeStyle.liquidGlass;
@@ -390,6 +394,7 @@ final class LingoraTheme {
       style: style,
       accent: accent,
       brightness: brightness,
+      glassBlurEnabled: glassBlurEnabled,
     );
     final base = ThemeData(
       useMaterial3: true,

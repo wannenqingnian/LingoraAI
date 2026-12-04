@@ -1,4 +1,4 @@
-import 'dart:ui';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart' hide Text, Tooltip;
 
@@ -85,9 +85,9 @@ class _AmbientOrb extends StatelessWidget {
 
 /// Adaptive surface card modeled on FakeGPS-next's `Modifier.liquidGlass`.
 ///
-/// - **Liquid Glass**: 14dp Gaussian backdrop blur, deliberately thin surface
-///   tint (`0.38`/`0.32`), subtle optical primary tint, directional specular
-///   rim highlight, soft ambient shadow, and springy jelly press feedback.
+/// - **Liquid Glass**: Translucent cool-mineral gradients, subtle optical
+///   primary tint, a directional specular rim highlight, soft ambient shadow,
+///   and springy jelly press feedback without live backdrop blur.
 /// - **Material Design 3**: Same smooth geometry and press feedback with a
 ///   solid tonal container (`surfaceContainerLow` / `surfaceContainerHigh`),
 ///   crisp `outlineVariant` border, and zero blur overhead.
@@ -171,6 +171,40 @@ class _LingoraSurfaceState extends State<LingoraSurface> {
       final baseTint =
           widget.tintColor ??
           (widget.elevated ? tokens.glassElevatedTint : tokens.glassTint);
+      Widget glassSurface = CustomPaint(
+        foregroundPainter: _SpecularRimPainter(
+          radius: radiusValue,
+          highlightColor: tokens.glassSpecularRim,
+          borderColor: tokens.glassBorder,
+        ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: baseTint,
+            borderRadius: borderRadius,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                tokens.glassHighlightTop,
+                tokens.glassOpticalAccent,
+                tokens.glassHighlightBottom,
+              ],
+              stops: const [0.0, 0.45, 1.0],
+            ),
+          ),
+          child: content,
+        ),
+      );
+      if (tokens.glassBlurSigma > 0) {
+        glassSurface = BackdropFilter(
+          filter: ui.ImageFilter.blur(
+            sigmaX: tokens.glassBlurSigma,
+            sigmaY: tokens.glassBlurSigma,
+            tileMode: TileMode.decal,
+          ),
+          child: glassSurface,
+        );
+      }
       surface = DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: borderRadius,
@@ -184,36 +218,7 @@ class _LingoraSurfaceState extends State<LingoraSurface> {
         ),
         child: ClipRRect(
           borderRadius: borderRadius,
-          child: BackdropFilter(
-            filter: ImageFilter.blur(
-              sigmaX: tokens.glassBlurSigma,
-              sigmaY: tokens.glassBlurSigma,
-            ),
-            child: CustomPaint(
-              foregroundPainter: _SpecularRimPainter(
-                radius: radiusValue,
-                highlightColor: tokens.glassSpecularRim,
-                borderColor: tokens.glassBorder,
-              ),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: baseTint,
-                  borderRadius: borderRadius,
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      tokens.glassHighlightTop,
-                      tokens.glassOpticalAccent,
-                      tokens.glassHighlightBottom,
-                    ],
-                    stops: const [0.0, 0.45, 1.0],
-                  ),
-                ),
-                child: content,
-              ),
-            ),
-          ),
+          child: glassSurface,
         ),
       );
     }
@@ -338,7 +343,11 @@ class LingoraThemePicker extends StatelessWidget {
       children: [
         Row(
           children: [
-            for (var index = 0; index < AppThemeStyle.values.length; index++) ...[
+            for (
+              var index = 0;
+              index < AppThemeStyle.values.length;
+              index++
+            ) ...[
               if (index > 0) const SizedBox(width: 12),
               Expanded(
                 child: _ThemeStyleCard(
@@ -349,6 +358,7 @@ class LingoraThemePicker extends StatelessWidget {
                     style: AppThemeStyle.values[index],
                     mode: settings.mode,
                     accent: settings.accent,
+                    glassBlurEnabled: settings.glassBlurEnabled,
                   )),
                 ),
               ),
@@ -356,6 +366,27 @@ class LingoraThemePicker extends StatelessWidget {
           ],
         ),
         SizedBox(height: compact ? 14 : 18),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            '实时模糊',
+            style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            '为玻璃卡片启用背景模糊；关闭可提高滚动流畅度',
+            style: textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          value: settings.glassBlurEnabled,
+          onChanged: (value) => onChanged((
+            style: settings.style,
+            mode: settings.mode,
+            accent: settings.accent,
+            glassBlurEnabled: value,
+          )),
+        ),
+        SizedBox(height: compact ? 8 : 12),
         Text(
           '明暗模式',
           style: textTheme.labelLarge?.copyWith(
@@ -372,7 +403,7 @@ class LingoraThemePicker extends StatelessWidget {
               ButtonSegment(
                 value: ThemeMode.system,
                 icon: Icon(Icons.brightness_auto_outlined, size: 18),
-                label: Text('跟随系统'),
+                label: Text('跟随系统外观'),
               ),
               ButtonSegment(
                 value: ThemeMode.light,
@@ -390,6 +421,7 @@ class LingoraThemePicker extends StatelessWidget {
               style: settings.style,
               mode: selection.first,
               accent: settings.accent,
+              glassBlurEnabled: settings.glassBlurEnabled,
             )),
           ),
         ),
@@ -414,6 +446,7 @@ class LingoraThemePicker extends StatelessWidget {
                   style: settings.style,
                   mode: settings.mode,
                   accent: palette,
+                  glassBlurEnabled: settings.glassBlurEnabled,
                 )),
               ),
           ],
@@ -453,7 +486,9 @@ class _ThemeStyleCard extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
             color: selected
-                ? colors.primaryContainer.withValues(alpha: isDark ? 0.38 : 0.55)
+                ? colors.primaryContainer.withValues(
+                    alpha: isDark ? 0.38 : 0.55,
+                  )
                 : colors.surfaceContainerHighest.withValues(alpha: 0.35),
             border: Border.all(
               color: selected
@@ -478,8 +513,8 @@ class _ThemeStyleCard extends StatelessWidget {
                             accent.seed.withValues(alpha: 0.42),
                             accent.glowSecondary.withValues(alpha: 0.28),
                             (isDark
-                                    ? const Color(0xFF15181C)
-                                    : const Color(0xFFE7ECEF)),
+                                ? const Color(0xFF15181C)
+                                : const Color(0xFFE7ECEF)),
                           ],
                         )
                       : null,
@@ -547,11 +582,7 @@ class _ThemeStyleCard extends StatelessWidget {
                     ),
                   ),
                   if (selected)
-                    Icon(
-                      Icons.check_circle,
-                      size: 18,
-                      color: colors.primary,
-                    ),
+                    Icon(Icons.check_circle, size: 18, color: colors.primary),
                 ],
               ),
               const SizedBox(height: 2),
@@ -649,37 +680,39 @@ Future<void> showLingoraThemeSheet(
     isScrollControlled: true,
     builder: (context) => StatefulBuilder(
       builder: (context, setModalState) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.palette_outlined,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '外观与主题',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.palette_outlined,
+                      color: Theme.of(context).colorScheme.primary,
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              LingoraThemePicker(
-                settings: draft,
-                compact: true,
-                onChanged: (next) {
-                  setModalState(() => draft = next);
-                  onChanged(next);
-                },
-              ),
-            ],
+                    const SizedBox(width: 8),
+                    Text(
+                      '外观与主题',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                LingoraThemePicker(
+                  settings: draft,
+                  compact: true,
+                  onChanged: (next) {
+                    setModalState(() => draft = next);
+                    onChanged(next);
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),

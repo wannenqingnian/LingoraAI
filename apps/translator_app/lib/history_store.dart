@@ -51,7 +51,7 @@ class HistoryStore {
     final db = await backend.openDatabase(
       path ?? await _databasePath(backend),
       options: OpenDatabaseOptions(
-        version: 14,
+        version: 15,
         onConfigure: (db) async {
           await db.rawQuery('PRAGMA secure_delete = ON');
         },
@@ -224,6 +224,18 @@ class HistoryStore {
               );
             }
           }
+          if (old >= 6 && old < 15) {
+            final columns = await db.rawQuery(
+              'PRAGMA table_info(app_settings)',
+            );
+            final names = {for (final row in columns) row['name'] as String};
+            if (!names.contains('glass_blur_enabled')) {
+              await db.execute(
+                'ALTER TABLE app_settings ADD COLUMN '
+                'glass_blur_enabled INTEGER NOT NULL DEFAULT 0',
+              );
+            }
+          }
         },
       ),
     );
@@ -347,7 +359,8 @@ class HistoryStore {
         interface_language TEXT NOT NULL DEFAULT '',
         theme_style TEXT NOT NULL DEFAULT 'liquidGlass',
         theme_mode TEXT NOT NULL DEFAULT 'system',
-        theme_accent TEXT NOT NULL DEFAULT 'jade'
+        theme_accent TEXT NOT NULL DEFAULT 'jade',
+        glass_blur_enabled INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.insert('app_settings', {
@@ -805,7 +818,12 @@ class HistoryStore {
   Future<AppThemeSettings> themeSettings() async {
     final rows = await _db.query(
       'app_settings',
-      columns: ['theme_style', 'theme_mode', 'theme_accent'],
+      columns: [
+        'theme_style',
+        'theme_mode',
+        'theme_accent',
+        'glass_blur_enabled',
+      ],
       where: 'id = 1',
     );
     if (rows.isEmpty) return defaultAppThemeSettings;
@@ -814,6 +832,7 @@ class HistoryStore {
       style: AppThemeStyle.fromStorage(row['theme_style'] as String?),
       mode: themeModeFromStorage(row['theme_mode'] as String?),
       accent: AppAccentPalette.fromStorage(row['theme_accent'] as String?),
+      glassBlurEnabled: row['glass_blur_enabled'] == 1,
     );
   }
 
@@ -822,6 +841,7 @@ class HistoryStore {
       'theme_style': settings.style.storageValue,
       'theme_mode': themeModeToStorage(settings.mode),
       'theme_accent': settings.accent.storageValue,
+      'glass_blur_enabled': settings.glassBlurEnabled ? 1 : 0,
     }, where: 'id = 1');
   }
 
@@ -919,6 +939,7 @@ class HistoryStore {
         'style': theme.style.storageValue,
         'mode': themeModeToStorage(theme.mode),
         'accent': theme.accent.storageValue,
+        'glassBlurEnabled': theme.glassBlurEnabled,
       },
       'tts': {
         'rate': tts.rate,
@@ -1010,6 +1031,8 @@ class HistoryStore {
             accent: AppAccentPalette.fromStorage(
               themeDocument['accent'] as String?,
             ),
+            glassBlurEnabled:
+                themeDocument['glassBlurEnabled'] as bool? ?? false,
           )
         : defaultAppThemeSettings;
     final performanceMode = document['performanceMode'] ?? 'automatic';
@@ -1206,6 +1229,7 @@ class HistoryStore {
         'theme_style': theme.style.storageValue,
         'theme_mode': themeModeToStorage(theme.mode),
         'theme_accent': theme.accent.storageValue,
+        'glass_blur_enabled': theme.glassBlurEnabled ? 1 : 0,
       }, where: 'id = 1');
       for (final row in historyRows) {
         await txn.insert(_table, row);
@@ -1255,6 +1279,7 @@ class HistoryStore {
         'theme_style': defaultAppThemeSettings.style.storageValue,
         'theme_mode': themeModeToStorage(defaultAppThemeSettings.mode),
         'theme_accent': defaultAppThemeSettings.accent.storageValue,
+        'glass_blur_enabled': defaultAppThemeSettings.glassBlurEnabled ? 1 : 0,
       }, where: 'id = 1');
     });
     await _db.execute('VACUUM');

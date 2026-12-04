@@ -82,34 +82,20 @@ class _LingoraAppState extends State<LingoraApp> {
       );
       return UiText.enableLocalization(child!);
     },
-    localeListResolutionCallback: (preferred, supported) =>
-        basicLocaleListResolution(
-          preferred?.map((locale) {
-            return switch (locale) {
-              Locale(
-                languageCode: 'zh',
-                scriptCode: null,
-                countryCode: 'TW' || 'HK' || 'MO',
-              ) =>
-                const Locale.fromSubtags(
-                  languageCode: 'zh',
-                  scriptCode: 'Hant',
-                ),
-              _ => locale,
-            };
-          }).toList(),
-          supported,
-        ),
+    localeListResolutionCallback: (preferred, _) =>
+        resolveSystemInterfaceLocale(preferred),
     themeMode: _themeSettings.mode,
     theme: LingoraTheme.build(
       style: _themeSettings.style,
       accent: _themeSettings.accent,
       brightness: Brightness.light,
+      glassBlurEnabled: _themeSettings.glassBlurEnabled,
     ),
     darkTheme: LingoraTheme.build(
       style: _themeSettings.style,
       accent: _themeSettings.accent,
       brightness: Brightness.dark,
+      glassBlurEnabled: _themeSettings.glassBlurEnabled,
     ),
     home: TranslatorPage(
       onInterfaceLanguageChanged: _setInterfaceLanguage,
@@ -1080,7 +1066,6 @@ class _TranslatorPageState extends State<TranslatorPage> {
     final languages = _model?.languages ?? const <String, String>{};
     final nativePlatform = Platform.isAndroid || Platform.isIOS;
     final translationMode = _translationModeSettings.mode;
-    final modeLabel = translationMode.localizedLabel(strings);
     final cloudService = CloudTranslationProvider.forEndpoint(
       _translationModeSettings.endpoint,
     );
@@ -1118,10 +1103,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    colors: [
-                      colors.primary,
-                      tokens.accent.glowSecondary,
-                    ],
+                    colors: [colors.primary, tokens.accent.glowSecondary],
                   ),
                 ),
                 child: Icon(
@@ -1136,7 +1118,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
           ),
           actions: [
             IconButton(
-              tooltip: '外观与主题',
+              tooltip: UiText.translateCurrent('外观与主题'),
               onPressed: () => showLingoraThemeSheet(
                 context,
                 current: widget.themeSettings,
@@ -1158,6 +1140,13 @@ class _TranslatorPageState extends State<TranslatorPage> {
                   : () => setState(() => _incognito = !_incognito),
               icon: const Icon(Icons.visibility_outlined),
               selectedIcon: Icon(Icons.visibility_off, color: colors.primary),
+            ),
+            IconButton(
+              tooltip: strings.glossary,
+              onPressed: _busy || _openingGlossary || _model == null
+                  ? null
+                  : _showGlossary,
+              icon: const Icon(Icons.menu_book_outlined),
             ),
             IconButton(
               tooltip: strings.translationHistory,
@@ -1182,156 +1171,40 @@ class _TranslatorPageState extends State<TranslatorPage> {
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                       children: [
-                        LingoraSurface(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 12,
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(12),
-                                  color: (_incognito
-                                          ? colors.tertiaryContainer
-                                          : colors.primaryContainer)
-                                      .withValues(alpha: 0.8),
-                                ),
-                                child: Icon(
-                                  _incognito
-                                      ? Icons.privacy_tip_outlined
-                                      : Icons.shield_outlined,
-                                  size: 20,
-                                  color: _incognito
-                                      ? colors.onTertiaryContainer
-                                      : colors.onPrimaryContainer,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          width: 7,
-                                          height: 7,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: canTranslate
-                                                ? Colors.green
-                                                : colors.outline,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Flexible(
-                                          child: Text(
-                                            _incognito
-                                                ? strings.incognitoModeLabel(
-                                                    modeLabel,
-                                                  )
-                                                : modeLabel,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: textTheme.titleSmall
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      statusSubtitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: textTheme.bodySmall?.copyWith(
-                                        color: colors.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              OutlinedButton(
-                                onPressed:
-                                    _busy || _importing || _model == null
-                                    ? null
-                                    : _importModel,
-                                style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
+                        Semantics(
+                          label: statusSubtitle,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: canTranslate
+                                        ? Colors.green
+                                        : colors.outline,
                                   ),
-                                  visualDensity: VisualDensity.compact,
                                 ),
-                                child: Text(
-                                  _installed
-                                      ? strings.reimportModel
-                                      : strings.importModel,
+                                const SizedBox(width: 7),
+                                Text(
+                                  canTranslate ? '可用' : '未就绪',
+                                  style: textTheme.labelMedium?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              _QuickToolChip(
-                                icon: Icons.memory_rounded,
-                                label: strings.modelCenter,
-                                onTap:
-                                    _busy ||
-                                        _importing ||
-                                        _openingModelCenter ||
-                                        _model == null
-                                    ? null
-                                    : _showModelCenter,
-                              ),
-                              const SizedBox(width: 8),
-                              _QuickToolChip(
-                                icon: Icons.tune_rounded,
-                                label: _preferences.isDefault
-                                    ? strings.translationStyle
-                                    : strings.activeStyle(
-                                        _preferences.style.label,
-                                      ),
-                                active: !_preferences.isDefault,
-                                onTap: _busy || _openingStyle
-                                    ? null
-                                    : _showTranslationStyle,
-                              ),
-                              const SizedBox(width: 8),
-                              _QuickToolChip(
-                                icon: Icons.menu_book_outlined,
-                                label: strings.glossary,
-                                onTap:
-                                    _busy ||
-                                        _openingGlossary ||
-                                        _model == null
-                                    ? null
-                                    : _showGlossary,
-                              ),
-                              const SizedBox(width: 8),
-                              _QuickToolChip(
-                                icon: tokens.isGlass
-                                    ? Icons.blur_on_rounded
-                                    : Icons.layers_outlined,
-                                label: widget.themeSettings.style.label,
-                                active: true,
-                                onTap: () => showLingoraThemeSheet(
-                                  context,
-                                  current: widget.themeSettings,
-                                  onChanged: _applyThemeSettings,
-                                ),
-                              ),
-                            ],
+                                if (_incognito) ...[
+                                  const SizedBox(width: 10),
+                                  Icon(
+                                    Icons.privacy_tip_outlined,
+                                    size: 15,
+                                    color: colors.tertiary,
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
                         ),
                         if (_busy || _importing) ...[
@@ -1419,25 +1292,41 @@ class _TranslatorPageState extends State<TranslatorPage> {
                                       ),
                                     ),
                                     const SizedBox(width: 4),
-                                    IconButton(
-                                      tooltip: '清空',
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: _busy ? null : _clearInput,
-                                      icon: const Icon(
-                                        Icons.close_rounded,
-                                        size: 18,
-                                      ),
+                                  ],
+                                  IconButton(
+                                    tooltip: strings.translationStyle,
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: _busy || _openingStyle
+                                        ? null
+                                        : _showTranslationStyle,
+                                    icon: Icon(
+                                      Icons.tune_rounded,
+                                      size: 18,
+                                      color: _preferences.isDefault
+                                          ? null
+                                          : colors.primary,
                                     ),
-                                  ] else
-                                    IconButton(
-                                      tooltip: '粘贴',
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: _busy ? null : _pasteInput,
-                                      icon: const Icon(
-                                        Icons.content_paste_rounded,
-                                        size: 18,
-                                      ),
+                                  ),
+                                  IconButton(
+                                    tooltip: UiText.translateCurrent('粘贴'),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: _busy ? null : _pasteInput,
+                                    icon: const Icon(
+                                      Icons.content_paste_rounded,
+                                      size: 18,
                                     ),
+                                  ),
+                                  IconButton(
+                                    tooltip: UiText.translateCurrent('清空'),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: _input.text.isEmpty || _busy
+                                        ? null
+                                        : _clearInput,
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                    ),
+                                  ),
                                 ],
                               ),
                               TextField(
@@ -1484,8 +1373,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
                                       )
                                     : null,
                                 value: _automaticTranslation,
-                                onChanged:
-                                    canTranslate || _automaticTranslation
+                                onChanged: canTranslate || _automaticTranslation
                                     ? _setAutomaticTranslation
                                     : null,
                               ),
@@ -1586,9 +1474,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
                                                 ClipboardData(text: _result),
                                               ),
                                             );
-                                            setState(
-                                              () => _message = '译文已复制。',
-                                            );
+                                            setState(() => _message = '译文已复制。');
                                           },
                                     icon: const Icon(
                                       Icons.copy_outlined,
@@ -1847,57 +1733,6 @@ class _TranslatorPageState extends State<TranslatorPage> {
   }
 }
 
-class _QuickToolChip extends StatelessWidget {
-  const _QuickToolChip({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.active = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final tokens = LingoraThemeTokens.of(context);
-    return LingoraSurface(
-      radius: 999,
-      tintColor: active
-          ? colors.primaryContainer.withValues(
-              alpha: tokens.isGlass ? 0.55 : 0.72,
-            )
-          : null,
-      onTap: onTap,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Opacity(
-        opacity: onTap == null ? 0.45 : 1,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: active ? colors.primary : colors.onSurfaceVariant,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: active ? colors.onPrimaryContainer : colors.onSurface,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _ModeDockButton extends StatelessWidget {
   const _ModeDockButton({
     required this.icon,
@@ -1931,9 +1766,9 @@ class _ModeDockButton extends StatelessWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ],
             ),

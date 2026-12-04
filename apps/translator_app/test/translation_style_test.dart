@@ -5,6 +5,24 @@ import 'package:lingora_ai/translation_style.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('ships the built-in translation styles', () {
+    expect(
+      TranslationStyle.values.map((style) => style.label),
+      containsAllInOrder([
+        '智能自然',
+        '日常口语',
+        '商务正式',
+        '学术专业',
+        '新闻报道',
+        '文学表达',
+        '旅行交流',
+        '网络用语',
+        '简洁直译',
+        '自定义风格',
+      ]),
+    );
+  });
+
   test('all styles and preferences survive JSON round trips', () {
     for (final style in TranslationStyle.values) {
       final preferences = TranslationPreferences(
