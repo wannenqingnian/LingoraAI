@@ -23,11 +23,11 @@ flutter test
 flutter build apk --debug
 ```
 
-Android 构建支持 ARM64 和 x86_64。如需专门构建模拟器 APK，可在最后一条命令后加 `--target-platform android-x64`。安装后打开 Lingora AI，在「设置 → 模型中心」确认下载腾讯官方 Hy-MT3 1.8B Q4_K_M，也可通过模型中心导入已下载的权重。文件约 1.35 GB，下载和导入均在安装前检查大小与 SHA-256。模型安装后，选择目标语言、输入文本并点击「翻译」。[官方模型文件](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf)
+Android 构建支持 ARM64 和 x86_64。如需专门构建模拟器 APK，可在最后一条命令后加 `--target-platform android-x64`。安装后打开 Lingora AI，在「设置 → 模型中心」确认下载腾讯官方 Hy-MT3 1.8B Q4_K_M，也可通过模型中心导入已下载的权重。文件约 1.35 GB，下载和导入均在安装前检查大小与 SHA-256。模型安装后，选择目标语言并输入文本即可实时翻译。[官方模型文件](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf)
 
 下载页会显示已接收大小、下载速度和预计剩余时间。点击「暂停下载」或切到后台会暂停传输，回到「模型中心」可继续下载。若服务器无法续传，页面会要求重新确认整份模型的下载量。完整的暂存文件可离线校验并安装，安装后可在飞行模式下翻译。
 
-首页开启「实时翻译」后，应用会在输入停顿时自动翻译。开关默认关闭，用户也可以直接点击「翻译」。
+「设置 → 翻译模式」里的实时翻译默认开启。输入停顿并完成组字后，应用按当前翻译模式处理。键盘弹出时首页隐藏底栏并缩短原文输入区，译文紧接在原文下方。
 
 文字翻译可在「设置 → 翻译模式」选择云端或智能切换，并配置 Google Cloud Translation、微软 Azure Translator（Bing）、百度翻译、DeepL API Free / Pro 或自定义 HTTPS 服务。所选渠道会保存，访问密钥仅在当前会话使用。严格离线模式会阻止在线请求。
 
@@ -37,8 +37,8 @@ Android 拍照翻译默认使用 PP-OCR。实验性的 GLM-OCR 复核需要用�
 
 | 架构 | 文件 | 大小 | SHA-256 |
 | --- | --- | --- | --- |
-| x86_64 | `artifacts/android/lingora-android-x64-release-final.apk` | 69,839,078 字节 | `470FFBBEC1FC6DF119CA31C748BC9BE8096C72D0192F2152F407C04FAB0F493C` |
-| ARM64 | `artifacts/android/lingora-android-arm64-release-final.apk` | 63,135,390 字节 | `16333281B9889786DD8B380C30FF01855E39B2C3BF5BA3CFE9E5A7CD56A500EA` |
+| x86_64 | `artifacts/android/lingora-android-x64-release-final.apk` | 69,838,870 字节 | `76375A8755F114A6E03309DB604F881D5D095DD0A2B2318F841560AF296A0405` |
+| ARM64 | `artifacts/android/lingora-android-arm64-release-final.apk` | 63,135,182 字节 | `AB50F29467D74DD2653AB717BF8F65186BCEEEA05C990BB0A064292C18C900E2` |
 
 两个验收包均为 AOT 构建，使用 Android Debug 证书签名，通过 APK v2 签名和 `zipalign -c -p 4` 检查。模型权重由用户按需下载或导入。
 
@@ -76,7 +76,7 @@ Android 与 iOS 的历史目录配置了系统备份排除规则。数据库级�
 
 应用界面支持简体中文、繁体中文、英语、日语、韩语、法语、德语、西班牙语、俄语、阿拉伯语和葡萄牙语。非简体中文目录包含 903 条已生成或人工校正的文案，语言名称来自固定版本的 Unicode CLDR 数据。系统中文会按 `Hans`/`Hant` 区分简繁，手动选择优先于系统语言。「外观与主题」支持预设或自定义 HEX 主题色。液态玻璃的实时高斯模糊默认关闭。当前仍需要各语种母语审校，尤其是新增的主题、硬件状态和错误说明。
 
-首页只显示紧凑的翻译可用状态和核心输入区。「模型中心」「翻译风格」「液态玻璃」不再占据首页的横向快捷标签；模型管理位于设置页，术语库位于顶部工具栏。输入框标题栏固定提供翻译风格、粘贴和清空三个图标，清空按钮在无文本时禁用、有文本时可一键清除。
+首页顶部显示翻译可用状态和术语库等入口。模型管理位于设置页。原文栏提供朗读、翻译风格、粘贴和清空，清空按钮在无文本时禁用。
 
 ## 术语库
 

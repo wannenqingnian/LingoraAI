@@ -136,7 +136,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
   Completer<void>? _translationCancellation;
   Timer? _automaticTranslationTimer;
   TextEditingValue _lastInput = TextEditingValue.empty;
-  bool _automaticTranslation = false;
+  bool? _automaticTranslation;
   String _result = '';
   String? _message;
   var _source = defaultTranslationLanguages.source;
@@ -421,6 +421,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
             onOpenGlossary: _showGlossary,
             onOpenStyle: _showTranslationStyle,
             onInterfaceLanguageChanged: widget.onInterfaceLanguageChanged,
+            onAutomaticTranslationChanged: _setAutomaticTranslation,
             themeSettings: widget.themeSettings,
             onThemeSettingsChanged: _applyThemeSettings,
           ),
@@ -433,7 +434,10 @@ class _TranslatorPageState extends State<TranslatorPage> {
     } catch (error) {
       if (mounted) setState(() => _message = '无法打开设置 · $error');
     } finally {
-      if (mounted) setState(() => _openingSettings = false);
+      if (mounted) {
+        setState(() => _openingSettings = false);
+        if (!_busy && _result.isEmpty) _scheduleAutomaticTranslation();
+      }
     }
   }
 
@@ -606,14 +610,22 @@ class _TranslatorPageState extends State<TranslatorPage> {
   }
 
   void _setAutomaticTranslation(bool enabled) {
-    setState(() => _automaticTranslation = enabled);
-    _scheduleAutomaticTranslation();
+    if (!mounted || _automaticTranslation == enabled) return;
+    _automaticTranslation = enabled;
+    if (enabled) {
+      if (_result.isEmpty && !_busy && !_openingSettings) {
+        _scheduleAutomaticTranslation();
+      }
+    } else {
+      _automaticTranslationTimer?.cancel();
+      if (_busy) _stop();
+    }
   }
 
   void _scheduleAutomaticTranslation() {
     _automaticTranslationTimer?.cancel();
     final input = _input.value;
-    if (!_automaticTranslation ||
+    if (_automaticTranslation != true ||
         !_canTranslate ||
         input.text.trim().isEmpty ||
         (input.isComposingRangeValid && !input.composing.isCollapsed)) {
@@ -653,17 +665,18 @@ class _TranslatorPageState extends State<TranslatorPage> {
       final performanceMode = await store.performanceMode();
       final modelUpdates = await store.modelUpdateSettings();
       final translationMode = await store.translationModeSettings();
+      final automaticTranslation = await store.automaticTranslationEnabled();
       NetworkPolicy.strictOffline = maintenance.strictOffline;
       if (mounted) {
         setState(() {
           _preferences = preferences;
           _ttsPreferences = ttsPreferences;
           if (_translationModeSettings != translationMode) {
-            _automaticTranslation = false;
             _automaticTranslationTimer?.cancel();
           }
           _translationModeSettings = translationMode;
         });
+        _setAutomaticTranslation(automaticTranslation);
       }
       try {
         final device = await const DeviceResourceDetector().read();
@@ -684,6 +697,8 @@ class _TranslatorPageState extends State<TranslatorPage> {
       }
     } catch (_) {
       // Translation remains available with the default style.
+    } finally {
+      if (_automaticTranslation == null) _setAutomaticTranslation(true);
     }
   }
 
@@ -707,6 +722,9 @@ class _TranslatorPageState extends State<TranslatorPage> {
           _modelFile = file;
           _installed = installed;
         });
+        if (installed && _result.isEmpty && !_busy && !_openingSettings) {
+          _scheduleAutomaticTranslation();
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _message = '$error');
@@ -1102,6 +1120,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
     final tokens = LingoraThemeTokens.of(context);
     final languages = _model?.languages ?? const <String, String>{};
     final nativePlatform = Platform.isAndroid || Platform.isIOS;
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     final translationMode = _translationModeSettings.mode;
     final cloudService = CloudTranslationProvider.forEndpoint(
       _translationModeSettings.endpoint,
@@ -1129,29 +1148,29 @@ class _TranslatorPageState extends State<TranslatorPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           titleSpacing: 16,
-          title: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(11),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [colors.primary, tokens.accent.glowSecondary],
+          title: Tooltip(
+            message: statusSubtitle,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.circle,
+                  size: 8,
+                  color: canTranslate ? Colors.green : colors.outline,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    canTranslate ? '可用' : '未就绪',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                child: Icon(
-                  Icons.translate_rounded,
-                  size: 19,
-                  color: colors.onPrimary,
-                ),
-              ),
-              const SizedBox(width: 10),
-              const Text('Lingora AI'),
-            ],
+              ],
+            ),
           ),
           actions: [
             IconButton(
@@ -1206,44 +1225,8 @@ class _TranslatorPageState extends State<TranslatorPage> {
                 children: [
                   Expanded(
                     child: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                       children: [
-                        Semantics(
-                          label: statusSubtitle,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: canTranslate
-                                        ? Colors.green
-                                        : colors.outline,
-                                  ),
-                                ),
-                                const SizedBox(width: 7),
-                                Text(
-                                  canTranslate ? '可用' : '未就绪',
-                                  style: textTheme.labelMedium?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                if (_incognito) ...[
-                                  const SizedBox(width: 10),
-                                  Icon(
-                                    Icons.privacy_tip_outlined,
-                                    size: 15,
-                                    color: colors.tertiary,
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
                         SizedBox(
                           height: 3,
                           child: _busy || _importing
@@ -1256,7 +1239,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
                               : null,
                         ),
                         if (languages.isNotEmpty) ...[
-                          const SizedBox(height: 14),
+                          SizedBox(height: keyboardVisible ? 4 : 8),
                           LingoraSurface(
                             elevated: true,
                             radius: 999,
@@ -1306,23 +1289,39 @@ class _TranslatorPageState extends State<TranslatorPage> {
                             ),
                           ),
                         ],
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 6),
                         LingoraSurface(
+                          key: const ValueKey('source-editor'),
                           elevated: true,
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                          padding: const EdgeInsets.fromLTRB(14, 2, 12, 6),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
                                 children: [
-                                  Text(
-                                    strings.sourceText,
-                                    style: textTheme.labelMedium?.copyWith(
-                                      color: colors.primary,
-                                      fontWeight: FontWeight.w700,
+                                  Expanded(
+                                    child: Text(
+                                      strings.sourceText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: textTheme.labelMedium?.copyWith(
+                                        color: colors.primary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
-                                  const Spacer(),
+                                  if (nativePlatform)
+                                    IconButton(
+                                      tooltip: strings.speakSource,
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: _input.text.isEmpty
+                                          ? null
+                                          : () => _speak(_input.text, _source),
+                                      icon: const Icon(
+                                        Icons.volume_up_outlined,
+                                        size: 18,
+                                      ),
+                                    ),
                                   if (_input.text.isNotEmpty) ...[
                                     Text(
                                       '${_input.text.length}',
@@ -1349,7 +1348,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
                                   IconButton(
                                     tooltip: UiText.translateCurrent('粘贴'),
                                     visualDensity: VisualDensity.compact,
-                                    onPressed: _busy ? null : _pasteInput,
+                                    onPressed: _pasteInput,
                                     icon: const Icon(
                                       Icons.content_paste_rounded,
                                       size: 18,
@@ -1358,7 +1357,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
                                   IconButton(
                                     tooltip: UiText.translateCurrent('清空'),
                                     visualDensity: VisualDensity.compact,
-                                    onPressed: _input.text.isEmpty || _busy
+                                    onPressed: _input.text.isEmpty
                                         ? null
                                         : _clearInput,
                                     icon: const Icon(
@@ -1374,8 +1373,8 @@ class _TranslatorPageState extends State<TranslatorPage> {
                                     ? null
                                     : languageDirection(_source) ??
                                           TextDirection.ltr,
-                                minLines: 4,
-                                maxLines: 10,
+                                minLines: keyboardVisible ? 1 : 3,
+                                maxLines: keyboardVisible ? 2 : 7,
                                 style: textTheme.bodyLarge?.copyWith(
                                   height: 1.5,
                                 ),
@@ -1386,104 +1385,64 @@ class _TranslatorPageState extends State<TranslatorPage> {
                                   enabledBorder: InputBorder.none,
                                   focusedBorder: InputBorder.none,
                                   contentPadding: const EdgeInsets.symmetric(
-                                    vertical: 6,
+                                    vertical: 4,
                                   ),
                                 ),
-                              ),
-                              const Divider(),
-                              SwitchListTile(
-                                dense: true,
-                                visualDensity: VisualDensity.compact,
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                  strings.automaticTranslation,
-                                  style: textTheme.bodyMedium?.copyWith(
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                subtitle:
-                                    translationMode != TranslationMode.local &&
-                                        _cloudAvailable
-                                    ? Text(
-                                        strings.automaticTranslationCloud,
-                                        style: textTheme.bodySmall?.copyWith(
-                                          color: colors.onSurfaceVariant,
-                                        ),
-                                      )
-                                    : null,
-                                value: _automaticTranslation,
-                                onChanged: canTranslate || _automaticTranslation
-                                    ? _setAutomaticTranslation
-                                    : null,
-                              ),
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  IconButton.outlined(
-                                    tooltip: strings.speakSource,
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed:
-                                        _input.text.isEmpty || !nativePlatform
-                                        ? null
-                                        : () => _speak(_input.text, _source),
-                                    icon: const Icon(
-                                      Icons.volume_up_outlined,
-                                      size: 20,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  FilledButton.icon(
-                                    onPressed: _busy
-                                        ? _stop
-                                        : canTranslate
-                                        ? _translate
-                                        : null,
-                                    icon: Icon(
-                                      _busy
-                                          ? Icons.stop_rounded
-                                          : Icons.translate_rounded,
-                                      size: 18,
-                                    ),
-                                    label: Text(
-                                      _busy ? strings.stop : strings.translate,
-                                    ),
-                                  ),
-                                ],
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 6),
                         LingoraSurface(
                           tintColor: _result.isNotEmpty && !tokens.isGlass
                               ? colors.primaryContainer.withValues(alpha: 0.32)
                               : null,
-                          padding: const EdgeInsets.fromLTRB(16, 12, 12, 16),
+                          padding: const EdgeInsets.fromLTRB(14, 2, 12, 8),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
                                 children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: colors.primary.withValues(
-                                        alpha: 0.12,
-                                      ),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      strings.targetText,
-                                      style: textTheme.labelMedium?.copyWith(
-                                        color: colors.primary,
-                                        fontWeight: FontWeight.w700,
+                                  Expanded(
+                                    child: Align(
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: colors.primary.withValues(
+                                            alpha: 0.12,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          strings.targetText,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: textTheme.labelMedium
+                                              ?.copyWith(
+                                                color: colors.primary,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                  const Spacer(),
+                                  if (_busy)
+                                    IconButton(
+                                      tooltip: strings.stop,
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: _stop,
+                                      icon: const Icon(
+                                        Icons.stop_rounded,
+                                        size: 18,
+                                      ),
+                                    ),
                                   if (_historyId != null && !_incognito)
                                     IconButton(
                                       tooltip: _favorite
@@ -1568,30 +1527,25 @@ class _TranslatorPageState extends State<TranslatorPage> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 10),
-                              if (_result.isEmpty)
+                              const SizedBox(height: 2),
+                              if (_result.isEmpty && !canTranslate)
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
-                                    vertical: 14,
+                                    vertical: 4,
                                   ),
                                   child: Text(
-                                    !canTranslate
-                                        ? (translationMode ==
-                                                      TranslationMode.cloud &&
-                                                  NetworkPolicy.strictOffline
+                                    translationMode == TranslationMode.cloud
+                                        ? NetworkPolicy.strictOffline
                                               ? strings.cloudBlockedOffline
-                                              : translationMode ==
-                                                    TranslationMode.cloud
-                                              ? strings.configureCloud
-                                              : strings.configureTranslation)
-                                        : '译文将在这里实时呈现',
+                                              : strings.configureCloud
+                                        : strings.configureTranslation,
                                     style: textTheme.bodyMedium?.copyWith(
                                       color: colors.onSurfaceVariant,
                                       height: 1.5,
                                     ),
                                   ),
                                 )
-                              else
+                              else if (_result.isNotEmpty)
                                 SelectableText(
                                   _result,
                                   textDirection:
@@ -1650,60 +1604,61 @@ class _TranslatorPageState extends State<TranslatorPage> {
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                    child: LingoraSurface(
-                      elevated: true,
-                      radius: 999,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _ModeDockButton(
-                              icon: Icons.mic_none_rounded,
-                              label: strings.speech,
-                              onTap:
-                                  _model == null ||
-                                      _busy ||
-                                      _recordingSpeech ||
-                                      !nativePlatform
-                                  ? null
-                                  : _showSpeech,
+                  if (!keyboardVisible)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                      child: LingoraSurface(
+                        elevated: true,
+                        radius: 999,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _ModeDockButton(
+                                icon: Icons.mic_none_rounded,
+                                label: strings.speech,
+                                onTap:
+                                    _model == null ||
+                                        _busy ||
+                                        _recordingSpeech ||
+                                        !nativePlatform
+                                    ? null
+                                    : _showSpeech,
+                              ),
                             ),
-                          ),
-                          Expanded(
-                            child: _ModeDockButton(
-                              icon: Icons.record_voice_over_outlined,
-                              label: strings.conversation,
-                              onTap:
-                                  _model == null ||
-                                      _busy ||
-                                      _openingConversation ||
-                                      !nativePlatform
-                                  ? null
-                                  : _showConversation,
+                            Expanded(
+                              child: _ModeDockButton(
+                                icon: Icons.record_voice_over_outlined,
+                                label: strings.conversation,
+                                onTap:
+                                    _model == null ||
+                                        _busy ||
+                                        _openingConversation ||
+                                        !nativePlatform
+                                    ? null
+                                    : _showConversation,
+                              ),
                             ),
-                          ),
-                          Expanded(
-                            child: _ModeDockButton(
-                              icon: Icons.document_scanner_outlined,
-                              label: strings.photoTranslation,
-                              onTap:
-                                  _model == null ||
-                                      _busy ||
-                                      _openingOcr ||
-                                      !nativePlatform
-                                  ? null
-                                  : _showOcr,
+                            Expanded(
+                              child: _ModeDockButton(
+                                icon: Icons.document_scanner_outlined,
+                                label: strings.photoTranslation,
+                                onTap:
+                                    _model == null ||
+                                        _busy ||
+                                        _openingOcr ||
+                                        !nativePlatform
+                                    ? null
+                                    : _showOcr,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),

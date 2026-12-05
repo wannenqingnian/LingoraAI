@@ -35,10 +35,11 @@ void main() {
     expect(tester.widget<FilledButton>(apply).onPressed, isNull);
     await tester.enterText(field, '8b3fe0');
     await tester.pump();
-    expect(
-      tester.widget<Icon>(find.byIcon(Icons.circle)).color,
-      const Color(0xff8b3fe0),
+    final preview = find.descendant(
+      of: dialog,
+      matching: find.byIcon(Icons.circle),
     );
+    expect(tester.widget<Icon>(preview).color, const Color(0xff8b3fe0));
 
     await tester.tap(apply);
     await tester.pumpAndSettle();

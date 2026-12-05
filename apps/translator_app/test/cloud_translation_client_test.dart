@@ -260,6 +260,8 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(800, 1000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
       tester.binding.platformDispatcher.localesTestValue = const [Locale('en')];
       addTearDown(tester.binding.platformDispatcher.clearLocalesTestValue);
       sqfliteFfiInit();
@@ -309,12 +311,8 @@ void main() {
           SwitchListTile,
           'Live translation',
         );
-        expect(tester.widget<SwitchListTile>(liveSwitch).onChanged, isNotNull);
+        expect(liveSwitch, findsNothing);
         await tester.enterText(input, 'dr');
-        await tester.pump(const Duration(seconds: 1));
-        expect(sent, isEmpty);
-
-        await tester.tap(liveSwitch);
         await tester.pump(const Duration(milliseconds: 400));
         await tester.enterText(input, 'draft');
         final editor = find.descendant(
@@ -328,7 +326,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 1));
         await tester.pump();
         expect(sent, ['draft']);
-        expect(find.widgetWithText(FilledButton, 'Stop'), findsOneWidget);
+        expect(find.byTooltip('Stop'), findsOneWidget);
         expect(tester.state<EditableTextState>(editor), same(editorState));
         expect(tester.widget<EditableText>(editor).focusNode.hasFocus, isTrue);
         expect(tester.testTextInput.isVisible, isTrue);
@@ -367,18 +365,45 @@ void main() {
         expect(find.text('Stale'), findsNothing);
         final records = await store.find();
         expect(records.map((entry) => entry.source), ['final']);
+        expect(tester.takeException(), isNull);
 
-        await tester.enterText(input, 'manual');
-        await tester.pump();
-        await tester.tap(find.widgetWithText(FilledButton, 'Translate'));
-        await tester.pump();
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump(const Duration(seconds: 1));
-        expect(sent, ['draft', 'final', 'manual']);
+        tester.view.devicePixelRatio = 1;
+        tester.view.viewInsets = const FakeViewPadding(bottom: 365);
+        await tester.binding.setSurfaceSize(const Size(360, 720));
+        await tester.pumpAndSettle();
         expect(
-          tester.widget<SelectableText>(find.byType(SelectableText)).data,
-          'Translated manual',
+          tester.getBottomLeft(find.byType(SelectableText)).dy,
+          lessThan(355),
         );
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(tester.takeException(), isNull);
+        tester.view.resetViewInsets();
+        tester.view.resetDevicePixelRatio();
+        await tester.binding.setSurfaceSize(const Size(800, 1000));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.scrollUntilVisible(
+          liveSwitch,
+          350,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(liveSwitch);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(tester.widget<SwitchListTile>(liveSwitch).value, isTrue);
+        await tester.tap(liveSwitch);
+        await tester.pumpAndSettle();
+        expect(await store.automaticTranslationEnabled(), isFalse);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.enterText(input, 'disabled');
+        await tester.pump(const Duration(seconds: 1));
+        expect(sent, ['draft', 'final']);
         await tester.pumpWidget(const SizedBox());
       }, createHttpClient: (_) => client);
     },

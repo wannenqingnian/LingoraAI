@@ -28,6 +28,9 @@ void main() {
       await previous.execute(
         'ALTER TABLE app_settings DROP COLUMN translation_target',
       );
+      await previous.execute(
+        'ALTER TABLE app_settings DROP COLUMN automatic_translation',
+      );
       await previous.setVersion(15);
       await previous.close();
 
@@ -37,6 +40,8 @@ void main() {
         defaultTranslationLanguages,
       );
       await migrated.setTranslationLanguages('en', 'ja');
+      expect(await migrated.automaticTranslationEnabled(), isTrue);
+      await migrated.setAutomaticTranslationEnabled(false);
       await migrated.close();
 
       final reopened = await HistoryStore.open(factory: factory, path: path);
@@ -45,11 +50,16 @@ void main() {
         source: 'en',
         target: 'ja',
       ));
+      expect(await reopened.automaticTranslationEnabled(), isFalse);
+      final backup = await reopened.exportBackup();
       await reopened.deleteAllUserData();
+      expect(await reopened.automaticTranslationEnabled(), isTrue);
       expect(
         await reopened.translationLanguages(),
         defaultTranslationLanguages,
       );
+      await reopened.restoreBackup(backup);
+      expect(await reopened.automaticTranslationEnabled(), isFalse);
     },
   );
 

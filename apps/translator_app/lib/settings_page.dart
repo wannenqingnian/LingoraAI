@@ -46,6 +46,7 @@ class SettingsPage extends StatefulWidget {
     required this.onOpenGlossary,
     required this.onOpenStyle,
     required this.onInterfaceLanguageChanged,
+    required this.onAutomaticTranslationChanged,
     this.themeSettings = defaultAppThemeSettings,
     this.onThemeSettingsChanged,
   });
@@ -59,6 +60,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback onOpenGlossary;
   final VoidCallback onOpenStyle;
   final ValueChanged<String> onInterfaceLanguageChanged;
+  final ValueChanged<bool> onAutomaticTranslationChanged;
   final AppThemeSettings themeSettings;
   final ValueChanged<AppThemeSettings>? onThemeSettingsChanged;
 
@@ -84,6 +86,7 @@ class _SettingsPageState extends State<SettingsPage> {
   DeviceResourceSnapshot? _resources;
   PerformanceMode _performanceMode = PerformanceMode.automatic;
   TranslationMode _translationMode = TranslationMode.local;
+  bool? _automaticTranslation;
   String? _interfaceLanguage;
   late AppThemeSettings _themeSettings;
   bool _updating = false;
@@ -177,9 +180,12 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _loadTranslationMode() async {
     try {
       final settings = await widget.store.translationModeSettings();
+      final automaticTranslation = await widget.store
+          .automaticTranslationEnabled();
       if (!mounted) return;
       setState(() {
         _translationMode = settings.mode;
+        _automaticTranslation = automaticTranslation;
         _cloudEndpoint.text = settings.endpoint;
         _cloudProvider.text = settings.provider;
         _cloudModel.text = settings.model;
@@ -204,6 +210,19 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) setState(() => _status = '翻译模式已保存。');
     } catch (error) {
       if (mounted) setState(() => _status = '翻译模式保存失败 · $error');
+    } finally {
+      if (mounted) setState(() => _updating = false);
+    }
+  }
+
+  Future<void> _saveAutomaticTranslation(bool enabled) async {
+    setState(() => _updating = true);
+    try {
+      await widget.store.setAutomaticTranslationEnabled(enabled);
+      widget.onAutomaticTranslationChanged(enabled);
+      if (mounted) setState(() => _automaticTranslation = enabled);
+    } catch (_) {
+      if (mounted) setState(() => _status = '无法保存实时翻译设置。');
     } finally {
       if (mounted) setState(() => _updating = false);
     }
@@ -418,6 +437,8 @@ class _SettingsPageState extends State<SettingsPage> {
       );
       final translationMode = await widget.store.translationModeSettings();
       _translationMode = translationMode.mode;
+      _automaticTranslation = await widget.store.automaticTranslationEnabled();
+      widget.onAutomaticTranslationChanged(_automaticTranslation!);
       _cloudEndpoint.text = translationMode.endpoint;
       _cloudProvider.text = translationMode.provider;
       _cloudModel.text = translationMode.model;
@@ -481,6 +502,8 @@ class _SettingsPageState extends State<SettingsPage> {
       );
       _performanceMode = PerformanceMode.automatic;
       _translationMode = TranslationMode.local;
+      _automaticTranslation = true;
+      widget.onAutomaticTranslationChanged(true);
       _cloudEndpoint.clear();
       _cloudProvider.clear();
       _cloudModel.clear();
@@ -637,6 +660,17 @@ class _SettingsPageState extends State<SettingsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(strings.automaticTranslation),
+                          subtitle: _translationMode == TranslationMode.local
+                              ? null
+                              : Text(strings.automaticTranslationCloud),
+                          value: _automaticTranslation ?? true,
+                          onChanged: _updating || _automaticTranslation == null
+                              ? null
+                              : _saveAutomaticTranslation,
+                        ),
                         SegmentedButton<TranslationMode>(
                           showSelectedIcon: false,
                           segments: [

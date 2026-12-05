@@ -88,16 +88,19 @@ void main() {
     await tester.pumpWidget(const LingoraApp());
     await tester.tap(find.byTooltip('开启无痕模式'));
     await tester.pump();
-    expect(find.byIcon(Icons.privacy_tip_outlined), findsOneWidget);
+    expect(find.byTooltip('关闭无痕模式'), findsOneWidget);
     await tester.tap(find.byTooltip('关闭无痕模式'));
     await tester.pump();
-    expect(find.byIcon(Icons.privacy_tip_outlined), findsNothing);
+    expect(find.byTooltip('开启无痕模式'), findsOneWidget);
   });
 
   testWidgets('translation requires an installed local model', (tester) async {
     await tester.pumpWidget(const LingoraApp());
-    expect(find.text('Lingora AI'), findsOneWidget);
-    expect(find.text('未就绪'), findsOneWidget);
+    expect(find.text('Lingora AI'), findsNothing);
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.text('未就绪')),
+      findsOneWidget,
+    );
     expect(find.text('本地离线'), findsNothing);
     expect(find.text('导入模型'), findsNothing);
     final glossary = find.descendant(
@@ -105,10 +108,36 @@ void main() {
       matching: find.byTooltip('术语库'),
     );
     expect(glossary, findsOneWidget);
-    final translate = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, '翻译'),
+    expect(find.widgetWithText(FilledButton, '翻译'), findsNothing);
+    expect(find.widgetWithText(SwitchListTile, '实时翻译'), findsNothing);
+  });
+
+  testWidgets('keyboard leaves both text panels visible and hides the dock', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpWidget(const LingoraApp());
+    final dock = find.byIcon(Icons.document_scanner_outlined);
+    expect(dock, findsOneWidget);
+    final editor = find.byType(TextField);
+    await tester.enterText(editor, '正在输入');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 365);
+    await tester.pumpAndSettle();
+
+    expect(dock, findsNothing);
+    final result = find.byTooltip('复制译文');
+    expect(tester.getBottomLeft(result).dy, lessThan(355));
+    expect(
+      tester.getBottomLeft(editor).dy,
+      lessThan(tester.getTopLeft(result).dy),
     );
-    expect(translate.onPressed, isNull);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(dock, findsOneWidget);
   });
 
   testWidgets('input keeps paste beside a one-tap clear button', (
@@ -145,7 +174,7 @@ void main() {
     final settings = find.byTooltip('الإعدادات');
     expect(settings, findsOneWidget);
     expect(Directionality.of(tester.element(settings)), TextDirection.rtl);
-    expect(find.widgetWithText(FilledButton, 'ترجم'), findsOneWidget);
+    expect(find.byTooltip('نسخ الترجمة'), findsOneWidget);
   });
 
   testWidgets('system English localizes button tooltips', (tester) async {

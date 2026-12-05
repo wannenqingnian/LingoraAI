@@ -52,7 +52,7 @@ class HistoryStore {
     final db = await backend.openDatabase(
       path ?? await _databasePath(backend),
       options: OpenDatabaseOptions(
-        version: 16,
+        version: 17,
         onConfigure: (db) async {
           await db.rawQuery('PRAGMA secure_delete = ON');
         },
@@ -255,6 +255,17 @@ class HistoryStore {
               );
             }
           }
+          if (old >= 6 && old < 17) {
+            final columns = await db.rawQuery(
+              'PRAGMA table_info(app_settings)',
+            );
+            if (!columns.any((row) => row['name'] == 'automatic_translation')) {
+              await db.execute(
+                'ALTER TABLE app_settings ADD COLUMN '
+                'automatic_translation INTEGER NOT NULL DEFAULT 1',
+              );
+            }
+          }
         },
       ),
     );
@@ -381,7 +392,8 @@ class HistoryStore {
         theme_accent TEXT NOT NULL DEFAULT 'jade',
         glass_blur_enabled INTEGER NOT NULL DEFAULT 0,
         translation_source TEXT NOT NULL DEFAULT 'auto',
-        translation_target TEXT NOT NULL DEFAULT 'zh'
+        translation_target TEXT NOT NULL DEFAULT 'zh',
+        automatic_translation INTEGER NOT NULL DEFAULT 1
       )
     ''');
     await db.insert('app_settings', {
@@ -822,6 +834,21 @@ class HistoryStore {
     );
   }
 
+  Future<bool> automaticTranslationEnabled() async {
+    final row = (await _db.query(
+      'app_settings',
+      columns: ['automatic_translation'],
+      where: 'id = 1',
+    )).single;
+    return row['automatic_translation'] == 1;
+  }
+
+  Future<void> setAutomaticTranslationEnabled(bool enabled) async {
+    await _db.update('app_settings', {
+      'automatic_translation': enabled ? 1 : 0,
+    }, where: 'id = 1');
+  }
+
   Future<void> setTranslationModeSettings(
     TranslationModeSettings settings,
   ) async {
@@ -975,6 +1002,7 @@ class HistoryStore {
       'strictOffline': settings.strictOffline,
       'wifiOnlyDownloads': await wifiOnlyDownloads(),
       'interfaceLanguage': await interfaceLanguage(),
+      'automaticTranslation': await automaticTranslationEnabled(),
       'theme': {
         'style': theme.style.storageValue,
         'mode': themeModeToStorage(theme.mode),
@@ -1059,6 +1087,7 @@ class HistoryStore {
     final retention = document['retentionDays'];
     final offline = document['strictOffline'];
     final wifiOnly = document['wifiOnlyDownloads'] ?? false;
+    final automaticTranslation = document['automaticTranslation'] ?? true;
     final interfaceLanguage = document['interfaceLanguage'] ?? '';
     if (interfaceLanguage is! String || interfaceLanguage.length > 35) {
       throw const FormatException('备份界面语言设置格式不正确。');
@@ -1136,6 +1165,7 @@ class HistoryStore {
         !const {0, 7, 30, 90, 365}.contains(retention) ||
         offline is! bool ||
         wifiOnly is! bool ||
+        automaticTranslation is! bool ||
         performanceMode is! String ||
         !const {
           'automatic',
@@ -1262,6 +1292,7 @@ class HistoryStore {
         'model_catalog_url': modelUpdates.catalogUrl,
         'model_channel': modelUpdates.channel,
         'translation_mode': translationMode.mode.name,
+        'automatic_translation': automaticTranslation ? 1 : 0,
         'cloud_endpoint': translationMode.endpoint,
         'cloud_provider': translationMode.provider,
         'cloud_model': translationMode.model,
@@ -1312,6 +1343,7 @@ class HistoryStore {
         'model_catalog_url': '',
         'model_channel': 'stable',
         'translation_mode': 'local',
+        'automatic_translation': 1,
         'cloud_endpoint': '',
         'cloud_provider': '',
         'cloud_model': '',

@@ -2,6 +2,12 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-05 Android 首页与键盘布局
+
+- 首页顶部显示翻译可用状态。实时翻译开关移到「设置 → 翻译模式」，默认开启并保存选择。原文与译文相邻排列，键盘弹出时隐藏底栏并缩短原文输入区。
+- 小屏测试验证键盘保持连接、已生成译文位于键盘上方、收起键盘后底栏恢复，以及关闭实时翻译后停止发起请求。[测试日志](artifacts/android/flutter-test-compact-home.log) · [APK 校验](artifacts/android/apk-verification-compact-home.json)
+- 共 115 个 Flutter 用例通过，其中语音流式用例在批量运行时加载中断，单独重跑通过。静态分析为 0 错误和 4 条既有提示。[单独重跑](artifacts/android/flutter-test-compact-home-retry.log) · [静态分析](artifacts/android/dart-analyze-compact-home.log)
+
 ## 2026-12-05 Android 交互修复
 
 - 「外观与主题 → 主题色」可输入六位 HEX 色值并预览。自定义颜色适用于两套主题，随主题设置保存和备份。
