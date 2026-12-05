@@ -18,15 +18,47 @@ enum AppThemeStyle {
       );
 }
 
-/// Curated accent palettes inspired by FakeGPS-next Atlas cool-mineral palette.
-enum AppAccentPalette {
-  jade('jade', '深青绿', Color(0xFF0B7376), Color(0xFF38A3A5), Color(0xFF69D3D5)),
-  ocean('ocean', '深海蓝', Color(0xFF1D5FD6), Color(0xFF3B82F6), Color(0xFF60A5FA)),
-  indigo('indigo', '矿石靛', Color(0xFF4F52C9), Color(0xFF6E71DE), Color(0xFF9396F2)),
-  amber('amber', '琥珀金', Color(0xFFB46218), Color(0xFFD9822B), Color(0xFFF0A756)),
-  rose('rose', '绯樱红', Color(0xFFC0395D), Color(0xFFDC5C7D), Color(0xFFEF8AA4));
+/// Preset or user-defined accent colors for both themes.
+final class AppAccentPalette {
+  static const jade = AppAccentPalette._(
+    'jade',
+    '深青绿',
+    Color(0xFF0B7376),
+    Color(0xFF38A3A5),
+    Color(0xFF69D3D5),
+  );
+  static const ocean = AppAccentPalette._(
+    'ocean',
+    '深海蓝',
+    Color(0xFF1D5FD6),
+    Color(0xFF3B82F6),
+    Color(0xFF60A5FA),
+  );
+  static const indigo = AppAccentPalette._(
+    'indigo',
+    '矿石靛',
+    Color(0xFF4F52C9),
+    Color(0xFF6E71DE),
+    Color(0xFF9396F2),
+  );
+  static const amber = AppAccentPalette._(
+    'amber',
+    '琥珀金',
+    Color(0xFFB46218),
+    Color(0xFFD9822B),
+    Color(0xFFF0A756),
+  );
+  static const rose = AppAccentPalette._(
+    'rose',
+    '绯樱红',
+    Color(0xFFC0395D),
+    Color(0xFFDC5C7D),
+    Color(0xFFEF8AA4),
+  );
+  static const values = [jade, ocean, indigo, amber, rose];
+  static final _hexPattern = RegExp(r'^#?([0-9a-fA-F]{6})$');
 
-  const AppAccentPalette(
+  const AppAccentPalette._(
     this.storageValue,
     this.label,
     this.seed,
@@ -40,11 +72,34 @@ enum AppAccentPalette {
   final Color glowSecondary;
   final Color glowTertiary;
 
+  bool get isCustom => storageValue.startsWith('#');
+
+  static AppAccentPalette? tryCustom(String value) {
+    final hex = _hexPattern.firstMatch(value.trim())?.group(1);
+    if (hex == null) return null;
+    final seed = Color(0xff000000 | int.parse(hex, radix: 16));
+    return AppAccentPalette._(
+      '#${hex.toUpperCase()}',
+      '自定义颜色',
+      seed,
+      Color.lerp(seed, Colors.white, 0.25)!,
+      Color.lerp(seed, Colors.white, 0.42)!,
+    );
+  }
+
   static AppAccentPalette fromStorage(String? value) =>
-      AppAccentPalette.values.firstWhere(
-        (palette) => palette.storageValue == value || palette.name == value,
-        orElse: () => AppAccentPalette.jade,
+      tryCustom(value ?? '') ??
+      values.firstWhere(
+        (palette) => palette.storageValue == value,
+        orElse: () => jade,
       );
+
+  @override
+  bool operator ==(Object other) =>
+      other is AppAccentPalette && other.storageValue == storageValue;
+
+  @override
+  int get hashCode => storageValue.hashCode;
 }
 
 /// Persisted theme configuration bundle.

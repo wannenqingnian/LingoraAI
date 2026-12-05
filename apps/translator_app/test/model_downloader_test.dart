@@ -1,10 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lingora_ai/history_store.dart';
+import 'package:lingora_ai/model_catalog_page.dart';
+import 'package:lingora_ai/model_download_queue.dart';
 import 'package:lingora_ai/model_downloader.dart';
 import 'package:lingora_ai/network_policy.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -168,6 +175,127 @@ void main() {
       );
       expect(client.requests, isEmpty);
       expect(await partial.exists(), isFalse);
+    },
+  );
+
+  testWidgets(
+    'queue keeps downloading when the resource page is reopened or closed',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1250));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      sqfliteFfiInit();
+      final store = (await tester.runAsync(
+        () => HistoryStore.open(
+          factory: databaseFactoryFfiNoIsolate,
+          path: inMemoryDatabasePath,
+        ),
+      ))!;
+      addTearDown(store.close);
+      const id = 'test-resource';
+      const version = '1';
+      final digest = sha256.convert(bytes).toString();
+      await store.enqueueModelDownloads([
+        (id: id, sha256: digest, reinstall: false),
+      ]);
+      const asset = 'assets/model_catalog.json';
+      final catalog = jsonDecode(File(asset).readAsStringSync()) as Map;
+      final template = (catalog['models'] as List).first as Map;
+      catalog['models'] = [
+        {
+          ...template,
+          'id': id,
+          'name': 'Test resource',
+          'kind': 'languageDetection',
+          'version': version,
+          'downloadUrl': source.toString(),
+          'sizeBytes': bytes.length,
+          'sha256': digest,
+        },
+      ];
+      catalog['bundles'] = [];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      const codec = StringCodec();
+      rootBundle.evict(asset);
+      messenger.setMockMessageHandler(
+        'flutter/assets',
+        (message) async => codec.decodeMessage(message) == asset
+            ? codec.encodeMessage(jsonEncode(catalog))
+            : null,
+      );
+      messenger.setMockMethodCallHandler(
+        paths,
+        (_) async => partial.parent.path,
+      );
+      addTearDown(() {
+        messenger.setMockMessageHandler('flutter/assets', null);
+        messenger.setMockMethodCallHandler(paths, null);
+        rootBundle.evict(asset);
+      });
+
+      final finish = Completer<void>();
+      Stream<List<int>> response() async* {
+        yield bytes.sublist(0, 2);
+        await finish.future;
+        yield bytes.sublist(2);
+      }
+
+      final client = _Client((_) => _Response(200, bytes.length, response()));
+      final resource = File(
+        '${partial.parent.path}/models/$id/$version/weights.gguf',
+      );
+      final progress = find.textContaining('0 B / 6 B');
+      Future<void> waitFor(bool Function() condition) async {
+        for (var attempt = 0; attempt < 80 && !condition(); attempt++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(condition(), isTrue);
+      }
+
+      await HttpOverrides.runZoned(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => ModelCatalogPage(store: store),
+                    ),
+                  ),
+                  child: const Text('Open resources'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open resources'));
+        await tester.pump(const Duration(milliseconds: 350));
+        final resume = find.text('继续队列');
+        await waitFor(() => tester.any(resume));
+        await tester.pumpAndSettle();
+        await tester.tap(resume);
+        await waitFor(() => tester.any(progress) && client.requests.isNotEmpty);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Open resources'), findsOneWidget);
+        await tester.tap(find.text('Open resources'));
+        await tester.pump(const Duration(milliseconds: 350));
+        await waitFor(() => tester.any(progress));
+        expect(client.requests, [source]);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        finish.complete();
+        await waitFor(() => !ModelDownloadQueue.shared.running);
+        expect(resource.readAsBytesSync(), bytes);
+        expect(await store.modelDownloadQueue(), isEmpty);
+        expect(find.text('Open resources'), findsOneWidget);
+      }, createHttpClient: (_) => client);
     },
   );
 }

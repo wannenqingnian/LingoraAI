@@ -16,6 +16,7 @@ import 'l10n/app_localizations.dart';
 import 'network_policy.dart';
 import 'ocr_models.dart';
 import 'model_catalog_page.dart';
+import 'model_download_queue.dart';
 import 'speech_resources.dart';
 import 'speech_service.dart';
 import 'translation_mode.dart';
@@ -325,6 +326,7 @@ class _SettingsPageState extends State<SettingsPage> {
       );
       await widget.store.setMaintenanceSettings(updated);
       NetworkPolicy.strictOffline = enabled;
+      if (enabled) await ModelDownloadQueue.shared.pause();
       if (mounted) setState(() => _maintenance = Future.value(updated));
     } catch (_) {
       if (mounted) setState(() => _status = '无法更新离线策略。');
@@ -406,6 +408,7 @@ class _SettingsPageState extends State<SettingsPage> {
       final maintenance = await widget.store.maintenanceSettings();
       final performance = await widget.store.performanceMode();
       NetworkPolicy.strictOffline = maintenance.strictOffline;
+      if (maintenance.strictOffline) await ModelDownloadQueue.shared.pause();
       _maintenance = Future.value(maintenance);
       _recording = widget.store.recordingEnabled();
       _ttsPreferences = await widget.store.ttsPreferences();
@@ -461,6 +464,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!confirmed) return;
     setState(() => _updating = true);
     try {
+      await ModelDownloadQueue.shared.pause();
       await widget.store.deleteAllUserData();
       if (mounted) {
         _interfaceLanguage = '';

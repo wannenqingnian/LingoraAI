@@ -10,6 +10,50 @@ void main() {
   sqfliteFfiInit();
 
   test(
+    'upgrades version 15 and remembers both translation languages',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'lingora-language-pair-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/history.db';
+      final factory = databaseFactoryFfiNoIsolate;
+      final created = await HistoryStore.open(factory: factory, path: path);
+      await created.close();
+
+      final previous = await factory.openDatabase(path);
+      await previous.execute(
+        'ALTER TABLE app_settings DROP COLUMN translation_source',
+      );
+      await previous.execute(
+        'ALTER TABLE app_settings DROP COLUMN translation_target',
+      );
+      await previous.setVersion(15);
+      await previous.close();
+
+      final migrated = await HistoryStore.open(factory: factory, path: path);
+      expect(
+        await migrated.translationLanguages(),
+        defaultTranslationLanguages,
+      );
+      await migrated.setTranslationLanguages('en', 'ja');
+      await migrated.close();
+
+      final reopened = await HistoryStore.open(factory: factory, path: path);
+      addTearDown(reopened.close);
+      expect(await reopened.translationLanguages(), (
+        source: 'en',
+        target: 'ja',
+      ));
+      await reopened.deleteAllUserData();
+      expect(
+        await reopened.translationLanguages(),
+        defaultTranslationLanguages,
+      );
+    },
+  );
+
+  test(
     'upgrades a version 12 database and retains the chosen interface language',
     () async {
       final directory = await Directory.systemTemp.createTemp(

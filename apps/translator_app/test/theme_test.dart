@@ -13,6 +13,39 @@ void main() {
     sqfliteFfiInit();
   });
 
+  testWidgets('custom accent previews and rejects invalid HEX colors', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const LingoraApp());
+    await tester.tap(find.byTooltip('外观与主题'));
+    await tester.pumpAndSettle();
+    final custom = find.widgetWithText(ActionChip, '自定义颜色');
+    await tester.ensureVisible(custom);
+    await tester.tap(custom);
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(AlertDialog);
+    final field = find.descendant(of: dialog, matching: find.byType(TextField));
+    final apply = find.descendant(
+      of: dialog,
+      matching: find.byType(FilledButton),
+    );
+    await tester.enterText(field, '#123');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    await tester.enterText(field, '8b3fe0');
+    await tester.pump();
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.circle)).color,
+      const Color(0xff8b3fe0),
+    );
+
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(LingoraThemePicker));
+    expect(LingoraThemeTokens.of(context).accent.storageValue, '#8B3FE0');
+  });
+
   setUp(() {
     final dispatcher =
         TestWidgetsFlutterBinding.ensureInitialized().platformDispatcher;
@@ -61,10 +94,10 @@ void main() {
 
       expect(await store.themeSettings(), defaultAppThemeSettings);
 
-      const custom = (
+      final custom = (
         style: AppThemeStyle.material3,
         mode: ThemeMode.dark,
-        accent: AppAccentPalette.ocean,
+        accent: AppAccentPalette.tryCustom('#8b3fe0')!,
         glassBlurEnabled: true,
       );
       await store.setThemeSettings(custom);

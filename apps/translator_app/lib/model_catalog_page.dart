@@ -2,13 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
-import 'package:flutter/services.dart';
 
 import 'catalog_installer.dart';
 import 'history_store.dart';
 import 'model_catalog_repository.dart';
-import 'model_downloader.dart';
-import 'network_policy.dart';
+import 'model_download_queue.dart';
 import 'unified_model_catalog.dart';
 import 'ui_components.dart';
 import 'ui_text.dart';
@@ -22,35 +20,28 @@ class ModelCatalogPage extends StatefulWidget {
   State<ModelCatalogPage> createState() => _ModelCatalogPageState();
 }
 
-class _ModelCatalogPageState extends State<ModelCatalogPage>
-    with WidgetsBindingObserver {
-  static const _storage = MethodChannel('app.lingora/model_storage');
-  static const _background = MethodChannel(
-    'app.lingora/model_download_background',
-  );
+class _ModelCatalogPageState extends State<ModelCatalogPage> {
   static const _installer = CatalogArtifactInstaller();
   static const _repository = ModelCatalogRepository();
+  final _downloads = ModelDownloadQueue.shared;
 
   ModelCatalogPayload? _catalog;
   List<ModelCatalogUpdate> _catalogUpdates = const [];
   ModelUpdateSettings? _settings;
-  ModelArtifact? _activeArtifact;
-  ModelDownloader? _activeTransfer;
   final _installed = <String, bool>{};
   final _rollback = <String, bool>{};
   List<ModelDownloadEntry> _queue = const [];
   var _loading = true;
   var _checking = false;
   var _catalogRollbackAvailable = false;
-  var _busyModel = false;
+  var _editingQueue = false;
   var _wifiOnlyDownloads = false;
   var _savingWifiOnly = false;
-  var _backgroundActive = false;
-  var _pauseRequested = false;
-  var _received = 0;
-  var _speed = 0.0;
-  var _verifying = false;
   String? _status;
+
+  bool get _busyModel => _editingQueue || _downloads.running;
+  int get _received => _downloads.progress?.received ?? 0;
+  double get _speed => _downloads.progress?.bytesPerSecond ?? 0;
 
   String get _platform => Platform.isAndroid
       ? 'android'
@@ -66,28 +57,22 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    if (Platform.isAndroid) {
-      _background.setMethodCallHandler((call) async {
-        if (call.method == 'stopped' && mounted) _pause();
-      });
-    }
+    _status = _downloads.status;
+    _downloads.addListener(_downloadChanged);
     unawaited(_loadCatalog());
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.detached ||
-        (state == AppLifecycleState.paused && !_backgroundActive)) {
-      _pause();
-    }
+  void _downloadChanged() {
+    setState(() {
+      _queue = _downloads.entries;
+      _status = _downloads.status;
+    });
+    if (!_downloads.running) unawaited(_refreshInstalled());
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    if (Platform.isAndroid) _background.setMethodCallHandler(null);
-    _activeTransfer?.pause();
+    _downloads.removeListener(_downloadChanged);
     super.dispose();
   }
 
@@ -95,7 +80,6 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
     try {
       final settings = await widget.store.modelUpdateSettings();
       final wifiOnlyDownloads = await widget.store.wifiOnlyDownloads();
-      final queue = await widget.store.modelDownloadQueue();
       final bundled = await _repository.loadBundled();
       ModelCatalogPayload catalog = bundled;
       final lastGood = await _repository.loadLastGood();
@@ -106,11 +90,12 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
         fallbackPrevious: bundled,
         includeExperimental: settings.includeExperimental,
       );
+      final queue = await widget.store.modelDownloadQueue();
       if (!mounted) return;
       setState(() {
         _settings = settings;
         _wifiOnlyDownloads = wifiOnlyDownloads;
-        _queue = queue;
+        _queue = _downloads.running ? _downloads.entries : queue;
         _catalog = catalog;
         _catalogUpdates = catalogUpdates;
         _catalogRollbackAvailable = catalogRollbackAvailable;
@@ -294,8 +279,7 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
     if (catalog == null || _busyModel || _checking) return;
     var startQueue = false;
     setState(() {
-      _busyModel = true;
-      _pauseRequested = false;
+      _editingQueue = true;
       _status = null;
     });
     try {
@@ -366,7 +350,7 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
     } catch (error) {
       if (mounted) setState(() => _status = '无法加入下载队列 · $error');
     } finally {
-      if (mounted) setState(() => _busyModel = false);
+      if (mounted) setState(() => _editingQueue = false);
     }
     if (startQueue && mounted) await _runQueue();
   }
@@ -390,196 +374,74 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
       setState(() => _status = '其他队列项目依赖此资源，请先移出这些项目。');
       return;
     }
-    setState(() => _busyModel = true);
+    setState(() => _editingQueue = true);
     try {
       await widget.store.removeModelDownload(entry);
       await _reloadQueue();
     } catch (error) {
       if (mounted) setState(() => _status = '无法移出下载队列 · $error');
     } finally {
-      if (mounted) setState(() => _busyModel = false);
+      if (mounted) setState(() => _editingQueue = false);
     }
   }
 
   Future<void> _runQueue() async {
     final catalog = _catalog;
     if (_busyModel || _checking || catalog == null || _queue.isEmpty) return;
-    setState(() {
-      _busyModel = true;
-      _pauseRequested = false;
-      _status = null;
-    });
-    try {
-      NetworkPolicy.requireNetwork('模型下载队列');
-      final models = {for (final model in catalog.models) model.id: model};
-      for (final entry in _queue) {
-        if (!mounted || _pauseRequested) break;
-        final model = models[entry.id];
-        if (model == null || model.sha256 != entry.sha256) {
-          throw FormatException('目录已更新，请移出 ${entry.id} 并确认新版本。');
-        }
-        if (!_canDownload(model)) {
-          throw FormatException('${model.name} 与当前平台或目录频道不兼容。');
-        }
-        if (!entry.reinstall && await _installer.isInstalled(model)) {
-          await widget.store.removeModelDownload(entry);
-          await _reloadQueue();
-          continue;
-        }
-        for (final id in catalog.resolveDependencies([model.id])) {
-          if (id != model.id && !await _installer.isInstalled(models[id]!)) {
-            throw FormatException('${model.name} 缺少依赖 ${models[id]!.name}。');
-          }
-        }
-
-        if (!mounted || _pauseRequested) break;
-        final partial = await _installer.partial(model);
-        final available = await partial.exists() ? await partial.length() : 0;
-        if (!mounted) return;
-        if (available == model.sizeBytes) {
-          setState(() {
-            _activeArtifact = model;
-            _received = available;
-            _verifying = true;
-          });
-          try {
-            await _installer.install(model, partial);
-            if (await partial.exists()) await partial.delete();
-            _installed[model.id] = true;
-            _status = '${model.name} 已安装并通过完整性校验。';
-            await widget.store.removeModelDownload(entry);
-            await _reloadQueue();
-            continue;
-          } on FormatException {
-            if (await partial.exists()) await partial.delete();
-          }
-        }
-        if (Platform.isAndroid || Platform.isIOS) {
-          final storage = await _storage.invokeMethod<int>('availableBytes');
-          final received = await partial.exists() ? await partial.length() : 0;
-          final remaining = received <= model.sizeBytes
-              ? model.sizeBytes - received
-              : model.sizeBytes;
-          if (storage != null && storage < remaining) {
-            throw const FileSystemException('存储空间不足。');
-          }
-        }
-        final transfer = ModelDownloader(
-          source: model.downloadUrl,
-          size: model.sizeBytes,
-          partial: partial,
-          install: (file) => _installer.install(model, file),
-        );
-        if (Platform.isAndroid && !_backgroundActive) {
-          await _background.invokeMethod<void>('start');
-          _backgroundActive = true;
-        }
-        _activeTransfer = transfer;
-        if (!mounted || _pauseRequested) return;
-        setState(() {
-          _activeArtifact = model;
-          _received = available;
-          _speed = 0;
-          _verifying = false;
-          _status = '正在准备 ${model.name}…';
-        });
-        void onProgress(DownloadProgress progress) {
-          if (!mounted) return;
-          setState(() {
-            _received = progress.received;
-            _speed = progress.bytesPerSecond;
-            _verifying = progress.verifying;
-          });
-        }
-
-        bool complete;
-        try {
-          complete = await transfer.download(onProgress);
-        } on ModelRangeUnavailable {
-          if (!mounted) return;
-          if (WidgetsBinding.instance.lifecycleState !=
-              AppLifecycleState.resumed) {
-            setState(() => _status = '服务器不支持续传，请返回模型中心确认重新下载。');
-            break;
-          }
-          final restart = await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: const Text('从头下载此资源？'),
-              content: Text(
+    final restartEntry = _downloads.restartEntry;
+    final model = restartEntry == null
+        ? null
+        : catalog.models
+              .where(
+                (model) =>
+                    model.id == restartEntry.id &&
+                    model.sha256 == restartEntry.sha256,
+              )
+              .firstOrNull;
+    var restart = false;
+    if (model != null && _queue.contains(restartEntry)) {
+      setState(() => _editingQueue = true);
+      try {
+        restart =
+            await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: const Text('从头下载此资源？'),
+                content: Text(
                 '服务器不支持续传。重新下载 ${model.name} 需要传输 '
                 '${_amount(model.sizeBytes)}。',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('保留进度'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('重新下载'),
+                  ),
+                ],
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('保留进度'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('重新下载'),
-                ),
-              ],
-            ),
-          );
-          if (!mounted) return;
-          complete = restart == true && !_pauseRequested
-              ? await transfer.download(onProgress, restart: true)
-              : false;
-        }
-        if (!mounted) return;
-        if (!complete) {
-          setState(() => _status = '下载已暂停，可从原进度继续。');
-          break;
-        }
-        if (await partial.exists()) await partial.delete();
-        _activeTransfer = null;
-        _installed[model.id] = true;
-        _status = '${model.name} 已安装并通过完整性校验。';
-        await widget.store.removeModelDownload(entry);
-        await _reloadQueue();
+            ) ??
+            false;
+      } finally {
+        if (mounted) setState(() => _editingQueue = false);
       }
-      await _refreshInstalled();
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _status = switch (error) {
-            FormatException error => error.message,
-            HttpException error => error.message,
-            FileSystemException error => error.message,
-            _ => '下载或安装失败 · $error',
-          };
-        });
-      }
-    } finally {
-      _activeTransfer = null;
-      if (_backgroundActive) {
-        try {
-          await _background.invokeMethod<void>('stop');
-        } on PlatformException catch (error) {
-          if (mounted) {
-            setState(() => _status = '无法关闭后台下载服务 · ${error.message}');
-          }
-        } finally {
-          _backgroundActive = false;
-        }
-      }
-      if (mounted) {
-        setState(() {
-          _busyModel = false;
-          _activeArtifact = null;
-          _speed = 0;
-          _verifying = false;
-        });
-      }
+      if (!mounted || !restart) return;
     }
-  }
-
-  void _pause() {
-    if (!_busyModel) return;
-    _pauseRequested = true;
-    _activeTransfer?.pause();
-    setState(() => _status = '正在暂停，可保留已下载进度。');
+    await _downloads.run(
+      store: widget.store,
+      catalog: catalog,
+      entries: _queue,
+      platform: _platform,
+      includeExperimental: _settings?.includeExperimental ?? false,
+      restart: restart,
+    );
+    if (mounted &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        _downloads.restartEntry != null) {
+      await _runQueue();
+    }
   }
 
   Future<void> _remove(ModelArtifact artifact) async {
@@ -669,7 +531,9 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
   Widget build(BuildContext context) {
     final catalog = _catalog;
     final settings = _settings;
-    final active = _activeArtifact;
+    final active = _downloads.active;
+    final progress = _downloads.progress;
+    final verifying = progress?.verifying ?? false;
     final eta = active != null && _speed > 0 && _received < active.sizeBytes
         ? ' · 约 ${((active.sizeBytes - _received) / _speed).ceil()} 秒'
         : '';
@@ -686,7 +550,7 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
         .where((model) => model.verification == ModelVerification.candidate)
         .toList();
     return PopScope(
-      canPop: !_busyModel && !_savingWifiOnly,
+      canPop: !_editingQueue && !_savingWifiOnly,
       child: LingoraBackdrop(
         child: Scaffold(
           backgroundColor: Colors.transparent,
@@ -833,23 +697,23 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
                                 )),
                         ),
                       ],
-                      if (_busyModel && active != null) ...[
+                      if (active != null && progress != null) ...[
                         const SizedBox(height: 8),
                         LinearProgressIndicator(
-                          value: _verifying
+                          value: verifying
                               ? null
                               : _received / active.sizeBytes.clamp(1, 1 << 62),
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          _verifying
+                          verifying
                               ? '正在校验 ${active.name}…'
                               : '${_amount(_received)} / '
                                     '${_amount(active.sizeBytes)}'
                                     '${_speed > 0 ? ' · ${_amount(_speed.round())}/秒' : ''}$eta',
                         ),
                         OutlinedButton.icon(
-                          onPressed: _verifying ? null : _pause,
+                          onPressed: verifying ? null : _downloads.pause,
                           icon: const Icon(Icons.pause),
                           label: const Text('暂停下载'),
                         ),
@@ -943,7 +807,7 @@ class _ModelCatalogPageState extends State<ModelCatalogPage>
     if (artifact?.sha256 != entry.sha256) {
       return const Text('目录版本已变更');
     }
-    if (_activeArtifact?.id == entry.id) return const Text('正在处理');
+    if (_downloads.active?.id == entry.id) return const Text('正在处理');
     return null;
   }
 

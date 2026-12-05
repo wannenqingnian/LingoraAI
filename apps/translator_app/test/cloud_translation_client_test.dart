@@ -317,29 +317,43 @@ void main() {
         await tester.tap(liveSwitch);
         await tester.pump(const Duration(milliseconds: 400));
         await tester.enterText(input, 'draft');
+        final editor = find.descendant(
+          of: input,
+          matching: find.byType(EditableText),
+        );
+        final editorState = tester.state<EditableTextState>(editor);
+        final editorTop = tester.getTopLeft(editor).dy;
         await tester.pump(const Duration(milliseconds: 649));
         expect(sent, isEmpty);
         await tester.pump(const Duration(milliseconds: 1));
         await tester.pump();
         expect(sent, ['draft']);
         expect(find.widgetWithText(FilledButton, 'Stop'), findsOneWidget);
+        expect(tester.state<EditableTextState>(editor), same(editorState));
+        expect(tester.widget<EditableText>(editor).focusNode.hasFocus, isTrue);
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(tester.getTopLeft(editor).dy, editorTop);
 
         final controller = tester.widget<TextField>(input).controller!;
-        controller.value = const TextEditingValue(
-          text: 'final',
-          selection: TextSelection.collapsed(offset: 5),
-          composing: TextRange(start: 0, end: 5),
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'final',
+            selection: TextSelection.collapsed(offset: 5),
+            composing: TextRange(start: 0, end: 5),
+          ),
         );
         await tester.pump(const Duration(seconds: 1));
         expect(draft?.aborted, isTrue);
         expect(sent, ['draft']);
 
-        controller.value = controller.value.copyWith(
-          composing: TextRange.empty,
+        tester.testTextInput.updateEditingValue(
+          controller.value.copyWith(composing: TextRange.empty),
         );
         await tester.pump(const Duration(milliseconds: 650));
         await tester.pump();
         expect(sent, ['draft', 'final']);
+        expect(tester.widget<EditableText>(editor).focusNode.hasFocus, isTrue);
+        expect(tester.testTextInput.isVisible, isTrue);
         pending.complete(
           _Response.payload(200, utf8.encode('{"translation":"Stale"}')),
         );

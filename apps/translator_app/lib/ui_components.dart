@@ -1,6 +1,6 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart' hide Text, Tooltip;
+import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
 
 import 'app_theme.dart';
 import 'ui_text.dart';
@@ -333,6 +333,20 @@ class LingoraThemePicker extends StatelessWidget {
   final ValueChanged<AppThemeSettings> onChanged;
   final bool compact;
 
+  Future<void> _chooseCustomAccent(BuildContext context) async {
+    final accent = await showDialog<AppAccentPalette>(
+      context: context,
+      builder: (_) => _CustomAccentDialog(initial: settings.accent),
+    );
+    if (accent == null || !context.mounted) return;
+    onChanged((
+      style: settings.style,
+      mode: settings.mode,
+      accent: accent,
+      glassBlurEnabled: settings.glassBlurEnabled,
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -449,9 +463,74 @@ class LingoraThemePicker extends StatelessWidget {
                   glassBlurEnabled: settings.glassBlurEnabled,
                 )),
               ),
+            ActionChip(
+              avatar: Icon(
+                settings.accent.isCustom
+                    ? Icons.check
+                    : Icons.colorize_outlined,
+                color: settings.accent.isCustom ? colors.primary : null,
+              ),
+              label: const Text('自定义颜色'),
+              onPressed: () => _chooseCustomAccent(context),
+            ),
           ],
         ),
       ],
+    );
+  }
+}
+
+class _CustomAccentDialog extends StatelessWidget {
+  const _CustomAccentDialog({required this.initial});
+
+  final AppAccentPalette initial;
+
+  @override
+  Widget build(BuildContext context) {
+    final startingHex = initial.seed
+        .toARGB32()
+        .toRadixString(16)
+        .substring(2)
+        .toUpperCase();
+    var accent = AppAccentPalette.tryCustom(startingHex);
+    final strings = MaterialLocalizations.of(context);
+    return StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        title: const Text('自定义颜色'),
+        scrollable: true,
+        content: TextFormField(
+          initialValue: '#$startingHex',
+          textDirection: TextDirection.ltr,
+          keyboardType: TextInputType.visiblePassword,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: '#RRGGBB',
+            errorText: accent == null ? '请输入六位十六进制颜色' : null,
+            suffixIcon: Icon(
+              Icons.circle,
+              color: accent?.seed ?? Colors.transparent,
+            ),
+          ),
+          onChanged: (value) =>
+              setState(() => accent = AppAccentPalette.tryCustom(value)),
+          onFieldSubmitted: (_) {
+            if (accent != null) Navigator.of(context).pop(accent);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(strings.cancelButtonLabel),
+          ),
+          FilledButton(
+            onPressed: accent == null
+                ? null
+                : () => Navigator.of(context).pop(accent),
+            child: Text(strings.okButtonLabel),
+          ),
+        ],
+      ),
     );
   }
 }

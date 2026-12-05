@@ -1,7 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lingora_ai/history_store.dart';
 import 'package:lingora_ai/interface_language.dart';
 import 'package:lingora_ai/main.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   setUp(() {
@@ -10,6 +15,74 @@ void main() {
     dispatcher.localesTestValue = const [Locale('zh')];
     addTearDown(dispatcher.clearLocalesTestValue);
   });
+
+  testWidgets(
+    'reopening the translator remembers selected and swapped languages',
+    (tester) async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfiNoIsolate;
+      final directory = Directory.systemTemp.createTempSync('lingora-pair-ui-');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(paths, (_) async => directory.path);
+      final store = (await tester.runAsync(() async {
+        await databaseFactory.setDatabasesPath(directory.path);
+        return HistoryStore.open();
+      }))!;
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(paths, null);
+        await store.close();
+        databaseFactory = null;
+        directory.deleteSync(recursive: true);
+      });
+
+      Future<void> openTranslator() async {
+        await tester.pumpWidget(const LingoraApp());
+        final source = find.byTooltip('选择原文语言');
+        for (var attempt = 0; attempt < 40 && !tester.any(source); attempt++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(source, findsOneWidget);
+      }
+
+      Future<void> choose(String tooltip, String language) async {
+        await tester.tap(find.byTooltip(tooltip));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), language);
+        await tester.pump();
+        await tester.tap(find.widgetWithText(ListTile, language));
+        await tester.pumpAndSettle();
+      }
+
+      await openTranslator();
+      await choose('选择原文语言', '英语');
+      await choose('选择译文语言', '日语');
+      await tester.tap(find.byTooltip('交换语言'));
+      await tester.pumpAndSettle();
+      expect(await store.translationLanguages(), (source: 'ja', target: 'en'));
+
+      await tester.pumpWidget(const SizedBox());
+      await openTranslator();
+      expect(
+        find.descendant(
+          of: find.byTooltip('选择原文语言'),
+          matching: find.text('日语'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byTooltip('选择译文语言'),
+          matching: find.text('英语'),
+        ),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('the translator shows when incognito is active', (tester) async {
     await tester.pumpWidget(const LingoraApp());

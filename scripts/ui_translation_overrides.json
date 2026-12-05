@@ -1,5 +1,8 @@
 {
   "en": {
+    "自定义颜色": "Custom color",
+    "请输入六位十六进制颜色": "Enter a six-digit hex color",
+    "无法保存翻译语种。": "Could not save translation languages.",
     "外观与主题": "Appearance & theme",
     "可用": "Available",
     "未就绪": "Not ready",
@@ -193,6 +196,9 @@
     "实时取景翻译": "Live camera translation"
   },
   "de": {
+    "自定义颜色": "Benutzerdefinierte Farbe",
+    "请输入六位十六进制颜色": "Gib einen sechsstelligen Hex-Farbcode ein",
+    "无法保存翻译语种。": "Die Übersetzungssprachen konnten nicht gespeichert werden.",
     "外观与主题": "Erscheinungsbild & Design",
     "可用": "Verfügbar",
     "未就绪": "Nicht bereit",
@@ -386,6 +392,9 @@
     "实时取景翻译": "Live-Kameraübersetzung"
   },
   "es": {
+    "自定义颜色": "Color personalizado",
+    "请输入六位十六进制颜色": "Introduce un color hexadecimal de seis dígitos",
+    "无法保存翻译语种。": "No se pudieron guardar los idiomas de traducción.",
     "外观与主题": "Apariencia y tema",
     "可用": "Disponible",
     "未就绪": "No está listo",
@@ -579,6 +588,9 @@
     "实时取景翻译": "Traducción con cámara en directo"
   },
   "fr": {
+    "自定义颜色": "Couleur personnalisée",
+    "请输入六位十六进制颜色": "Saisissez une couleur hexadécimale à six chiffres",
+    "无法保存翻译语种。": "Impossible d’enregistrer les langues de traduction.",
     "外观与主题": "Apparence et thème",
     "可用": "Disponible",
     "未就绪": "Non prêt",
@@ -772,6 +784,9 @@
     "实时取景翻译": "Traduction avec la caméra en direct"
   },
   "ja": {
+    "自定义颜色": "カスタムカラー",
+    "请输入六位十六进制颜色": "6桁の16進カラーコードを入力してください",
+    "无法保存翻译语种。": "翻訳言語を保存できませんでした。",
     "外观与主题": "外観とテーマ",
     "可用": "利用可能",
     "未就绪": "未準備",
@@ -965,6 +980,9 @@
     "实时取景翻译": "ライブカメラ翻訳"
   },
   "ko": {
+    "自定义颜色": "사용자 지정 색상",
+    "请输入六位十六进制颜色": "6자리 16진 색상 코드를 입력하세요",
+    "无法保存翻译语种。": "번역 언어를 저장하지 못했습니다.",
     "外观与主题": "모양 및 테마",
     "可用": "사용 가능",
     "未就绪": "준비 안 됨",
@@ -1158,6 +1176,9 @@
     "繁体中文": "중국어(번체)"
   },
   "pt": {
+    "自定义颜色": "Cor personalizada",
+    "请输入六位十六进制颜色": "Introduza uma cor hexadecimal de seis dígitos",
+    "无法保存翻译语种。": "Não foi possível guardar os idiomas de tradução.",
     "外观与主题": "Aparência e tema",
     "可用": "Disponível",
     "未就绪": "Não está pronto",
@@ -1351,6 +1372,9 @@
     "实时取景翻译": "Tradução com câmara em direto"
   },
   "ru": {
+    "自定义颜色": "Пользовательский цвет",
+    "请输入六位十六进制颜色": "Введите шестизначный шестнадцатеричный код цвета",
+    "无法保存翻译语种。": "Не удалось сохранить языки перевода.",
     "外观与主题": "Внешний вид и тема",
     "可用": "Доступно",
     "未就绪": "Не готово",
@@ -1544,6 +1568,9 @@
     "实时取景翻译": "Перевод с камеры в реальном времени"
   },
   "ar": {
+    "自定义颜色": "لون مخصص",
+    "请输入六位十六进制颜色": "أدخل رمز لون سداسي عشري من ست خانات",
+    "无法保存翻译语种。": "تعذّر حفظ لغات الترجمة.",
     "外观与主题": "المظهر والسمة",
     "可用": "متاح",
     "未就绪": "غير جاهز",
@@ -1737,6 +1764,9 @@
     "实时取景翻译": "ترجمة الكاميرا المباشرة"
   },
   "zh_Hant": {
+    "自定义颜色": "自訂顏色",
+    "请输入六位十六进制颜色": "請輸入六位十六進位色碼",
+    "无法保存翻译语种。": "無法儲存翻譯語言。",
     "外观与主题": "外觀與主題",
     "可用": "可用",
     "未就绪": "未就緒",

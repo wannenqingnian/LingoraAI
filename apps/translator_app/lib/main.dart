@@ -22,6 +22,7 @@ import 'language_picker.dart';
 import 'local_engine.dart';
 import 'model_catalog_repository.dart';
 import 'model_center.dart';
+import 'model_download_queue.dart';
 import 'model_registry.dart';
 import 'network_policy.dart';
 import 'ocr_page.dart';
@@ -138,10 +139,13 @@ class _TranslatorPageState extends State<TranslatorPage> {
   bool _automaticTranslation = false;
   String _result = '';
   String? _message;
-  var _source = 'auto';
-  var _target = 'zh';
+  var _source = defaultTranslationLanguages.source;
+  var _target = defaultTranslationLanguages.target;
+  var _languageSelectionRevision = 0;
   var _resultLanguage = 'zh';
   var _installed = false;
+  var _downloadedModelRevision =
+      ModelDownloadQueue.shared.translationModelRevision;
   var _busy = false;
   var _importing = false;
   var _incognito = false;
@@ -231,14 +235,10 @@ class _TranslatorPageState extends State<TranslatorPage> {
         ),
       );
       if (selected == null || !mounted) return;
-      setState(() {
-        if (source) {
-          _source = selected;
-        } else {
-          _target = selected;
-        }
-      });
-      _scheduleAutomaticTranslation();
+      await _setTranslationLanguages(
+        source ? selected : _source,
+        source ? _target : selected,
+      );
       if (!_incognito && selected != 'auto') {
         try {
           await store?.useLanguage(selected);
@@ -248,6 +248,22 @@ class _TranslatorPageState extends State<TranslatorPage> {
       }
     } finally {
       if (mounted) setState(() => _choosingLanguage = false);
+    }
+  }
+
+  Future<void> _setTranslationLanguages(String source, String target) async {
+    _languageSelectionRevision++;
+    setState(() {
+      _source = source;
+      _target = target;
+    });
+    _scheduleAutomaticTranslation();
+    if (_incognito) return;
+    try {
+      final store = await _openHistory();
+      await store.setTranslationLanguages(source, target);
+    } catch (_) {
+      if (mounted) setState(() => _message = '无法保存翻译语种。');
     }
   }
 
@@ -412,7 +428,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
       );
       if (mounted) {
         await _loadModel();
-        await _loadPreferences();
+        await _loadPreferences(loadLanguages: true);
       }
     } catch (error) {
       if (mounted) setState(() => _message = '无法打开设置 · $error');
@@ -554,8 +570,16 @@ class _TranslatorPageState extends State<TranslatorPage> {
       },
     );
     _input.addListener(_onInputChanged);
+    ModelDownloadQueue.shared.addListener(_onModelDownloadChanged);
     unawaited(_loadModel());
-    unawaited(_loadPreferences());
+    unawaited(_loadPreferences(loadLanguages: true));
+  }
+
+  void _onModelDownloadChanged() {
+    final revision = ModelDownloadQueue.shared.translationModelRevision;
+    if (_downloadedModelRevision == revision) return;
+    _downloadedModelRevision = revision;
+    unawaited(_loadModel());
   }
 
   void _onInputChanged() {
@@ -604,9 +628,21 @@ class _TranslatorPageState extends State<TranslatorPage> {
     });
   }
 
-  Future<void> _loadPreferences() async {
+  Future<void> _loadPreferences({bool loadLanguages = false}) async {
+    final languageRevision = _languageSelectionRevision;
     try {
       final store = await _openHistory();
+      if (loadLanguages && !_incognito) {
+        final languages = await store.translationLanguages();
+        if (mounted &&
+            !_incognito &&
+            languageRevision == _languageSelectionRevision) {
+          setState(() {
+            _source = languages.source;
+            _target = languages.target;
+          });
+        }
+      }
       final interfaceLanguage = await store.interfaceLanguage();
       if (mounted) widget.onInterfaceLanguageChanged(interfaceLanguage);
       final savedTheme = await store.themeSettings();
@@ -1032,6 +1068,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
     unawaited(_cancelTranslation());
     unawaited(_playback.stop());
     _input.removeListener(_onInputChanged);
+    ModelDownloadQueue.shared.removeListener(_onModelDownloadChanged);
     _input.dispose();
     super.dispose();
   }
@@ -1207,13 +1244,17 @@ class _TranslatorPageState extends State<TranslatorPage> {
                             ),
                           ),
                         ),
-                        if (_busy || _importing) ...[
-                          const SizedBox(height: 10),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: const LinearProgressIndicator(minHeight: 3),
-                          ),
-                        ],
+                        SizedBox(
+                          height: 3,
+                          child: _busy || _importing
+                              ? const ClipRRect(
+                                  borderRadius: BorderRadius.all(
+                                    Radius.circular(999),
+                                  ),
+                                  child: LinearProgressIndicator(minHeight: 3),
+                                )
+                              : null,
+                        ),
                         if (languages.isNotEmpty) ...[
                           const SizedBox(height: 14),
                           LingoraSurface(
@@ -1241,14 +1282,12 @@ class _TranslatorPageState extends State<TranslatorPage> {
                                     tooltip: strings.swapLanguages,
                                     onPressed: _busy || _source == 'auto'
                                         ? null
-                                        : () {
-                                            setState(() {
-                                              final previous = _source;
-                                              _source = _target;
-                                              _target = previous;
-                                            });
-                                            _scheduleAutomaticTranslation();
-                                          },
+                                        : () => unawaited(
+                                            _setTranslationLanguages(
+                                              _target,
+                                              _source,
+                                            ),
+                                          ),
                                     icon: const Icon(
                                       Icons.swap_horiz_rounded,
                                       size: 20,

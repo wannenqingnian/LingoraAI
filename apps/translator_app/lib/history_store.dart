@@ -22,6 +22,7 @@ typedef HistoryEntry = ({
 
 typedef MaintenanceSettings = ({int retentionDays, bool strictOffline});
 typedef ModelDownloadEntry = ({String id, String sha256, bool reinstall});
+const defaultTranslationLanguages = (source: 'auto', target: 'zh');
 
 typedef ModelUpdateSettings = ({
   bool automaticChecks,
@@ -51,7 +52,7 @@ class HistoryStore {
     final db = await backend.openDatabase(
       path ?? await _databasePath(backend),
       options: OpenDatabaseOptions(
-        version: 15,
+        version: 16,
         onConfigure: (db) async {
           await db.rawQuery('PRAGMA secure_delete = ON');
         },
@@ -236,6 +237,24 @@ class HistoryStore {
               );
             }
           }
+          if (old >= 6 && old < 16) {
+            final columns = await db.rawQuery(
+              'PRAGMA table_info(app_settings)',
+            );
+            final names = {for (final row in columns) row['name'] as String};
+            if (!names.contains('translation_source')) {
+              await db.execute(
+                'ALTER TABLE app_settings ADD COLUMN '
+                "translation_source TEXT NOT NULL DEFAULT 'auto'",
+              );
+            }
+            if (!names.contains('translation_target')) {
+              await db.execute(
+                'ALTER TABLE app_settings ADD COLUMN '
+                "translation_target TEXT NOT NULL DEFAULT 'zh'",
+              );
+            }
+          }
         },
       ),
     );
@@ -360,7 +379,9 @@ class HistoryStore {
         theme_style TEXT NOT NULL DEFAULT 'liquidGlass',
         theme_mode TEXT NOT NULL DEFAULT 'system',
         theme_accent TEXT NOT NULL DEFAULT 'jade',
-        glass_blur_enabled INTEGER NOT NULL DEFAULT 0
+        glass_blur_enabled INTEGER NOT NULL DEFAULT 0,
+        translation_source TEXT NOT NULL DEFAULT 'auto',
+        translation_target TEXT NOT NULL DEFAULT 'zh'
       )
     ''');
     await db.insert('app_settings', {
@@ -490,6 +511,25 @@ class HistoryStore {
   Future<void> useLanguage(String code) => _updateLanguage(code, {
     'last_used': DateTime.now().microsecondsSinceEpoch,
   });
+
+  Future<({String source, String target})> translationLanguages() async {
+    final row = (await _db.query(
+      'app_settings',
+      columns: ['translation_source', 'translation_target'],
+      where: 'id = 1',
+    )).single;
+    return (
+      source: row['translation_source'] as String,
+      target: row['translation_target'] as String,
+    );
+  }
+
+  Future<void> setTranslationLanguages(String source, String target) async {
+    await _db.update('app_settings', {
+      'translation_source': source,
+      'translation_target': target,
+    }, where: 'id = 1');
+  }
 
   Future<void> _updateLanguage(String code, Map<String, Object?> fields) =>
       _db.transaction((txn) async {
@@ -1276,6 +1316,8 @@ class HistoryStore {
         'cloud_provider': '',
         'cloud_model': '',
         'interface_language': '',
+        'translation_source': defaultTranslationLanguages.source,
+        'translation_target': defaultTranslationLanguages.target,
         'theme_style': defaultAppThemeSettings.style.storageValue,
         'theme_mode': themeModeToStorage(defaultAppThemeSettings.mode),
         'theme_accent': defaultAppThemeSettings.accent.storageValue,
