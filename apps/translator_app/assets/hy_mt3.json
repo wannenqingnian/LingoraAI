@@ -11,9 +11,9 @@
   "url": "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf",
   "sourceHint": "The source language is {source}.\n",
   "template": "Please accurately translate the following text into {target}.\n\n{text}",
-  "terminologyTemplate": "Reference the following translations:\n{terms}\nTranslate the following text into {target}. Return only the translation:\n{text}",
-  "styleTemplate": "Translate the following text into {target}.\n\nTranslation preferences:\n{style}\n\nReference the following translations when provided:\n{terms}\n\nReturn only the translation:\n{text}",
-  "memoryTemplate": "Use the following verified translation memory and terminology to keep names and wording consistent when they are relevant:\n{memory}\n{terms}\n\nTranslate the following text into {target}. Return only the translation:\n{text}",
+  "terminologyTemplate": "Reference the following translations:\n{terms}\n\nTranslate the following text into {target}. Return only the translation:\n{text}",
+  "styleTemplate": "Translate the following text into {target}.\n\nTranslation preferences:\n{style}\n\n{terms}Return only the translation:\n{text}",
+  "memoryTemplate": "Use the following verified translation memory when relevant:\n{memory}\n{terms}\nTranslate the following text into {target}. Return only the translation:\n{text}",
   "chat": {
     "prefix": "<｜hy_begin▁of▁sentence｜><｜hy_User｜>",
     "suffix": "<｜hy_Assistant｜>"

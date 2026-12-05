@@ -61,21 +61,40 @@ final class ModelDownloader {
       }
       if (_paused) return false;
       if (offset != size) {
-        final wifiOnly =
-            await NetworkPolicy.readWifiOnlyDownloads?.call() ?? false;
-        if (wifiOnly) await NetworkPolicy.requireWifi();
-        if (_paused) return false;
-        final client = _createClient();
-        _client = client;
-        client
-          ..autoUncompress = false
-          ..connectionTimeout = _timeout;
-        final response = await _request(client, offset, wifiOnly: wifiOnly);
-        if (_paused) return false;
-        final append = _validateResponse(response, offset);
-        if (!append) offset = 0;
-        await _write(response, offset, append, progress, wifiOnly: wifiOnly);
-        if (_paused) return false;
+        for (var attempt = 0; attempt < 3; attempt++) {
+          if (attempt > 0) {
+            offset = await receivedBytes();
+            if (offset == size) break;
+          }
+          final wifiOnly =
+              await NetworkPolicy.readWifiOnlyDownloads?.call() ?? false;
+          if (wifiOnly) await NetworkPolicy.requireWifi();
+          if (_paused) return false;
+          final client = _createClient();
+          _client = client;
+          client
+            ..autoUncompress = false
+            ..connectionTimeout = _timeout;
+          try {
+            final response = await _request(client, offset, wifiOnly: wifiOnly);
+            if (_paused) return false;
+            final append = _validateResponse(response, offset);
+            if (!append) offset = 0;
+            await _write(response, offset, append, progress, wifiOnly: wifiOnly);
+            if (_paused) return false;
+            break;
+          } on HandshakeException {
+            client.close(force: true);
+            _client = null;
+            if (_paused || attempt == 2) rethrow;
+            await Future<void>.delayed(Duration(seconds: attempt + 1));
+          } on SocketException {
+            client.close(force: true);
+            _client = null;
+            if (_paused || attempt == 2) rethrow;
+            await Future<void>.delayed(Duration(seconds: attempt + 1));
+          }
+        }
       }
       _verifying = true;
       progress((received: size, bytesPerSecond: 0, verifying: true));
@@ -108,6 +127,7 @@ final class ModelDownloader {
       if (redirects > 0 && wifiOnly) await NetworkPolicy.requireWifi();
       final request = await client.getUrl(uri).timeout(_timeout);
       request.followRedirects = false;
+      request.headers.set(HttpHeaders.userAgentHeader, 'LingoraAI/0.1');
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       if (offset > 0) {
         request.headers.set(HttpHeaders.rangeHeader, 'bytes=$offset-');

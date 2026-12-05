@@ -22,6 +22,7 @@ import 'speech_service.dart';
 import 'translation_mode.dart';
 import 'ui_components.dart';
 import 'ui_text.dart';
+import 'unified_model_catalog.dart';
 
 const _hardwareLabels = {
   'core': '核心',
@@ -298,7 +299,7 @@ class _SettingsPageState extends State<SettingsPage> {
           vad != null && await SpeechResources.isInstalled(vad);
       final asrInstalled =
           asr != null && await SpeechResources.isInstalled(asr);
-      final localVoices = await resources.installedTtsForLanguage('zh');
+      final localVoices = await resources.installedTts();
       final systemOfflineTts = await _tts.offlineAvailable('zh');
       if (mounted) {
         setState(() {
@@ -321,6 +322,18 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (error) {
       if (mounted) setState(() => _status = '无法读取 OCR 资源 · $error');
     }
+  }
+
+  Future<void> _openCatalog([ModelKind? initialFilter]) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            ModelCatalogPage(store: widget.store, initialFilter: initialFilter),
+      ),
+    );
+    if (!mounted) return;
+    await _loadSpeech();
+    await _loadOcr();
   }
 
   Future<void> _setRecording(bool enabled) async {
@@ -882,19 +895,14 @@ class _SettingsPageState extends State<SettingsPage> {
                         ListTile(
                           leading: const Icon(Icons.apps_outlined),
                           title: const Text('AI 模型与离线资源'),
-                          subtitle: const Text('签名目录、按需下载、依赖安装、更新与回滚'),
+                          subtitle: const Text('管理离线模型、OCR 与音色包'),
                           trailing: const Icon(Icons.chevron_right),
-                          onTap: () => Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  ModelCatalogPage(store: widget.store),
-                            ),
-                          ),
+                          onTap: _openCatalog,
                         ),
                         ListTile(
                           leading: const Icon(Icons.developer_board_outlined),
                           title: const Text('推理引擎管理'),
-                          subtitle: const Text('版本、Git Commit、上游更新与模型兼容性'),
+                          subtitle: const Text('查看推理引擎版本与更新'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => Navigator.of(context).push<void>(
                             MaterialPageRoute(
@@ -905,14 +913,14 @@ class _SettingsPageState extends State<SettingsPage> {
                         ListTile(
                           leading: const Icon(Icons.menu_book_outlined),
                           title: const Text('术语库与翻译记忆'),
-                          subtitle: const Text('管理术语、固定译法和导入导出'),
+                          subtitle: const Text('自定义专有名词固定译法'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: widget.onOpenGlossary,
                         ),
                         ListTile(
                           leading: const Icon(Icons.tune),
                           title: const Text('翻译风格'),
-                          subtitle: const Text('调整语气、领域、受众与固定译法'),
+                          subtitle: const Text('调整译文语气与表达领域'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: widget.onOpenStyle,
                         ),
@@ -944,11 +952,11 @@ class _SettingsPageState extends State<SettingsPage> {
                           title: const Text('本地 TTS 音色'),
                           subtitle: Text(
                             _localVoices.isEmpty
-                                ? '未安装 · 在模型中心按需下载 On-device VITS'
+                                ? '未安装 · 点击管理按需下载离线音色'
                                 : '${_localVoices.length} 个可选音色 · sherpa-onnx · 严格离线可用',
                           ),
                           trailing: TextButton(
-                            onPressed: widget.onOpenModelCenter,
+                            onPressed: () => _openCatalog(ModelKind.tts),
                             child: const Text('管理'),
                           ),
                         ),

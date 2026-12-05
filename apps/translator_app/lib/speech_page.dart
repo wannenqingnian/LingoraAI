@@ -10,6 +10,7 @@ import 'interpretation_caption_list.dart';
 import 'interpretation_session.dart';
 import 'language_names.dart';
 import 'local_engine.dart';
+import 'glossary.dart';
 import 'history_store.dart';
 import 'model_catalog_page.dart';
 import 'model_downloader.dart';
@@ -454,6 +455,10 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
       _status = '正在翻译…';
     });
     final plan = splitTranslation(text);
+    final terms = await widget.store.safeGlossaryTerms(
+      source: widget.source,
+      target: widget.target,
+    );
     try {
       await _translationSubscription?.cancel();
       if (!mounted) return;
@@ -469,6 +474,7 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                       widget.target,
                       segment.text,
                       source: widget.source,
+                      glossary: matchingGlossary(segment.text, terms),
                       preferences: widget.preferences,
                     ),
                   ),
@@ -821,10 +827,6 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                           '${languageName(widget.target, languages[widget.target] ?? widget.target)}',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '16 kHz 单声道 · Silero VAD · sherpa-onnx · 本地 TTS 优先',
-                        ),
                       ],
                     ),
                   ),
@@ -1034,7 +1036,7 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.volume_up_outlined),
                   title: Text('本地 TTS'),
-                  subtitle: Text('按语言使用已安装 VITS 音色；非严格离线时可回退系统 TTS'),
+                  subtitle: Text('优先使用本地离线音色'),
                 ),
                 const SizedBox(height: 12),
                 if (_ttsPlaying || _ttsPaused)

@@ -436,6 +436,18 @@ class HistoryStore {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  Future<List<GlossaryTerm>> safeGlossaryTerms({
+    String source = 'auto',
+    String? target,
+  }) async {
+    try {
+      final entries = await glossaryEntries(source: source, target: target);
+      return [for (final entry in entries) entry.term];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<List<({int id, GlossaryTerm term})>> glossaryEntries({
     String source = 'auto',
     String? target,

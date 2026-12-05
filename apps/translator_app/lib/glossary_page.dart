@@ -249,12 +249,17 @@ class _TermEditor extends StatefulWidget {
 }
 
 class _TermEditorState extends State<_TermEditor> {
+  late String _targetCode = widget.target;
   late String _sourceCode = widget.languages.containsKey(widget.source)
       ? widget.source
-      : widget.languages.containsKey('en')
+      : widget.target != 'en' && widget.languages.containsKey('en')
       ? 'en'
-      : widget.languages.keys.first;
-  late String _targetCode = widget.target;
+      : widget.target != 'zh' && widget.languages.containsKey('zh')
+      ? 'zh'
+      : widget.languages.keys.firstWhere(
+          (code) => code != widget.target,
+          orElse: () => widget.languages.keys.first,
+        );
   late String _source = widget.entry?.source ?? '';
   late String _target = widget.entry?.target ?? '';
   late String _domain = widget.entry?.domain ?? '';

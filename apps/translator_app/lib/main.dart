@@ -945,9 +945,17 @@ class _TranslatorPageState extends State<TranslatorPage>
         glossaryWarning = '术语库读取失败，本次使用通用翻译。';
       }
       if (!mounted || request != _translationRequest) return;
+      final segmentGlossary = [
+        for (final segment in plan.segments)
+          matchingGlossary(segment.text, terms),
+      ];
+      final allMatchedGlossary = [
+        for (final matched in segmentGlossary) ...matched,
+      ];
       final memoryEntries = <({String source, String target})>[];
       if (store != null) {
-        for (final segment in plan.segments) {
+        for (var i = 0; i < plan.segments.length; i++) {
+          final segment = plan.segments[i];
           if (!mounted || request != _translationRequest) return;
           try {
             final similar = await store.similarTranslations(
@@ -956,8 +964,13 @@ class _TranslatorPageState extends State<TranslatorPage>
               targetLanguage: targetLanguage,
             );
             memoryEntries.addAll(
-              similar.map(
-                (entry) => (source: entry.source, target: entry.target),
+              filterConflictingMemories(
+                similar
+                    .map(
+                      (entry) => (source: entry.source, target: entry.target),
+                    )
+                    .toList(),
+                segmentGlossary[i],
               ),
             );
           } catch (_) {
@@ -966,8 +979,12 @@ class _TranslatorPageState extends State<TranslatorPage>
         }
       }
       if (!mounted || request != _translationRequest) return;
+      final filteredMemories = filterConflictingMemories(
+        memoryEntries,
+        allMatchedGlossary,
+      );
       final memories = [
-        for (final entry in memoryEntries)
+        for (final entry in filteredMemories)
           '`${entry.source}` translates to `${entry.target}`',
       ];
       void showSegment(int index) {
@@ -987,14 +1004,14 @@ class _TranslatorPageState extends State<TranslatorPage>
               localFile.path,
               (
                 segments: [
-                  for (final segment in plan.segments)
+                  for (var i = 0; i < plan.segments.length; i++)
                     (
-                      before: segment.before,
+                      before: plan.segments[i].before,
                       text: localModel.prompt(
                         targetLanguage,
-                        segment.text,
+                        plan.segments[i].text,
                         source: sourceLanguage,
-                        glossary: matchingGlossary(segment.text, terms),
+                        glossary: segmentGlossary[i],
                         memories: memories,
                         preferences: _preferences,
                       ),
@@ -1026,8 +1043,8 @@ class _TranslatorPageState extends State<TranslatorPage>
                 text: segment.text,
                 sourceLanguage: sourceLanguage,
                 targetLanguage: targetLanguage,
-                glossary: matchingGlossary(segment.text, terms),
-                memories: memoryEntries,
+                glossary: segmentGlossary[index],
+                memories: filteredMemories,
                 preferences: _preferences,
               ),
               cancelSignal: cancellation.future,

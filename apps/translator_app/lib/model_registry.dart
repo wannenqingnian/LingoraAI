@@ -82,12 +82,19 @@ final class TranslationModel {
     final template = prefixOnly
         ? rawTemplate.split('{text}').first
         : rawTemplate;
-    final glossaryText = glossary
+    final rawTerms = glossary
         .map((term) {
           final valid = parseGlossaryTerm(glossaryFields(term));
           return '`${valid.source}` translates to `${valid.target}`';
         })
         .join('\n');
+    final useTerminologyHeader =
+        rawTerms.isNotEmpty &&
+        rawTemplate != terminology &&
+        rawTemplate.contains('{terms}');
+    final glossaryText = useTerminologyHeader
+        ? 'Reference the following translations:\n$rawTerms\n\n'
+        : rawTerms;
     final styleText = preferences.isDefault ? '' : preferences.instruction();
     final memoryText = memories.join('\n');
     // Replace placeholders in one pass so braces inside user text remain literal.

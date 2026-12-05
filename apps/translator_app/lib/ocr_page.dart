@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'catalog_installer.dart';
+import 'glossary.dart';
 import 'history_store.dart';
 import 'language_names.dart';
 import 'live_ocr_page.dart';
@@ -498,12 +499,17 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
   }) async {
     final buffers = List.filled(lines.length, '');
     var current = 0;
+    final terms = await widget.store.safeGlossaryTerms(
+      source: widget.source,
+      target: widget.target,
+    );
     final prompts = [
       for (final line in lines)
         widget.translationModel.prompt(
           widget.target,
           line.text,
           source: widget.source,
+          glossary: matchingGlossary(line.text, terms),
           preferences: widget.preferences,
         ),
     ];
@@ -986,30 +992,11 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          pack == null
-                              ? '正在读取 OCR 模型清单'
-                              : '${pack.family} · ${pack.engine}',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          pack == null
-                              ? ''
-                              : '${pack.publisher} · ${pack.license} · '
-                                    '${_size(pack.sizeBytes)}',
-                        ),
-                      ],
-                    ),
+                if (pack == null)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: LinearProgressIndicator(),
                   ),
-                ),
-                const SizedBox(height: 12),
                 if (Platform.isAndroid && _visualModel != null) ...[
                   DropdownButtonFormField<OcrRecognitionMode>(
                     initialValue: _recognitionMode,

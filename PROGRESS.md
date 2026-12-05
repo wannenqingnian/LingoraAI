@@ -2,6 +2,14 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-05 模型资源页精简、TTS 管理跳转、自动识别术语与下载重连（v0.1.6）
+
+- 模型资源与页面精简：`AI 模型与资源` 去除多余技术标签（类型/运行时/许可/短哈希），补充中文类别与摘要说明，仅在检查更新或可回滚时展示顶部状态卡片，并将“启动时自动检查目录 / 显示实验版资源”收纳进底部“目录设置”折叠项；同步精简设置、引擎管理、语音和 OCR 页面的冗长介绍卡片与技术文本。
+- 本地 TTS 音色管理：`设置 → 本地 TTS 音色 → 管理` 改为直接进入筛选为离线 TTS 音色的 `ModelCatalogPage`（支持切换“全部资源”），已安装音色统计改由 `installedTts()` 汇总。
+- 术语库全语种与全场景修复：`auto` 自动识别源语种模式在文本翻译前按分段预匹配生效术语，并过滤与命中术语冲突的翻译记忆；优化 `hy_mt3.json` / `model_registry.dart` 提示词分段与按需术语标题；修复新建术语在 `auto → en` 场景下源语种错默认为 `en` 的问题，并将术语匹配接入语音、拍照 OCR 与对话页。
+- 下载握手重连与错误提示：为下载请求补充 `User-Agent: LingoraAI/0.1`，在遭遇 `HandshakeException` / `SocketException` 时从已落盘 `receivedBytes()` 自动断点续传重试最多 2 次，并转换为可读中文提示。
+- `0.1.6+7` 校验与待测项：`flutter analyze --no-fatal-infos` 0 错误 0 警告（保留 4 条既有提示）；全量 29 个 Flutter 测试文件共 122 条用例逐文件运行全部通过；x86_64 与 ARM64 拆分 Release APK 通过 v2 签名、`zipalign` 4 字节对齐与 0 模型权重校验（仅含 `AssetManifest.bin` 与 `DebugProbesKt.bin`）。当前未连接 Android 真机或模拟器，`auto` 术语真实端侧推理、TLS 握手自动续传实网回归以及 iOS / HarmonyOS 构建运行仍待验证。
+
 ## 2026-12-05 Android 本地推理常驻保活与可中断 Prefill（v0.1.5）
 
 - 常驻推理与可中断 prefill：本地推理改由单一常驻 Worker Isolate 处理；原生层接入 `llama_context_params.abort_callback`（`lingora_cancel_request` / `lingora_begin_request`），新请求或输入变化时直接中止旧请求未完成的 `llama_decode`。

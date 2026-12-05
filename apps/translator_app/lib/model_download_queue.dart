@@ -179,6 +179,9 @@ final class ModelDownloadQueue extends ChangeNotifier
         FormatException error => error.message,
         HttpException error => error.message,
         FileSystemException error => error.message,
+        HandshakeException _ => '安全连接握手中断，请检查网络或代理后重试。',
+        SocketException _ => '网络连接失败，请检查网络设置后重试。',
+        TimeoutException _ => '下载请求超时，请检查网络后点击继续队列。',
         _ => '下载或安装失败 · $error',
       };
     } finally {

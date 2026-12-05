@@ -75,16 +75,6 @@ class _EngineManagerPageState extends State<EngineManagerPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Card(
-              child: const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text(
-                  '原生推理库随应用或应用商店更新，应用不会下载未经审核的动态库。'
-                  '模型、词典和配置可依据签名目录独立更新。',
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
             for (final engine in EngineManager.engines)
               _engineCard(engine, platform: name),
           ],
@@ -121,13 +111,14 @@ class _EngineManagerPageState extends State<EngineManagerPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Text('版本 ${engine.version} · ${engine.license}'),
-            SelectableText(
-              'Git Commit ${engine.commit}',
-              style: Theme.of(context).textTheme.bodySmall,
+            const SizedBox(height: 6),
+            Text(
+              '版本 ${engine.version} · ${engine.license}'
+              ' · ${engine.commit.length > 7 ? engine.commit.substring(0, 7) : engine.commit}',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
-            SelectableText(engine.project.toString()),
             if (incompatible.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(

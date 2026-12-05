@@ -153,15 +153,22 @@ class SpeechResources {
     return null;
   }
 
+  Future<List<InstalledTts>> installedTts() => _collectInstalledTts();
+
   Future<List<InstalledTts>> installedTtsForLanguage(
     String language, {
+    String? voice,
+  }) => _collectInstalledTts(language: language, voice: voice);
+
+  Future<List<InstalledTts>> _collectInstalledTts({
+    String? language,
     String? voice,
   }) async {
     final installed = <InstalledTts>[];
     for (final resource in resources) {
       if (resource.type != SpeechResourceType.tts ||
           resource.engine != 'sherpa-onnx' ||
-          !resource.languages.contains(language) ||
+          (language != null && !resource.languages.contains(language)) ||
           !await isInstalled(resource)) {
         continue;
       }

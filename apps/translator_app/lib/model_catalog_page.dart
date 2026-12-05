@@ -12,9 +12,10 @@ import 'ui_components.dart';
 import 'ui_text.dart';
 
 class ModelCatalogPage extends StatefulWidget {
-  const ModelCatalogPage({super.key, required this.store});
+  const ModelCatalogPage({super.key, required this.store, this.initialFilter});
 
   final HistoryStore store;
+  final ModelKind? initialFilter;
 
   @override
   State<ModelCatalogPage> createState() => _ModelCatalogPageState();
@@ -24,6 +25,8 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
   static const _installer = CatalogArtifactInstaller();
   static const _repository = ModelCatalogRepository();
   final _downloads = ModelDownloadQueue.shared;
+
+  late ModelKind? _filterKind = widget.initialFilter;
 
   ModelCatalogPayload? _catalog;
   List<ModelCatalogUpdate> _catalogUpdates = const [];
@@ -60,6 +63,14 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
     _status = _downloads.status;
     _downloads.addListener(_downloadChanged);
     unawaited(_loadCatalog());
+  }
+
+  @override
+  void didUpdateWidget(covariant ModelCatalogPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialFilter != oldWidget.initialFilter) {
+      _filterKind = widget.initialFilter;
+    }
   }
 
   void _downloadChanged() {
@@ -542,9 +553,17 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
     final eta = active != null && _speed > 0 && _received < active.sizeBytes
         ? ' · 约 ${((active.sizeBytes - _received) / _speed).ceil()} 秒'
         : '';
+    final ttsOnly = _filterKind == ModelKind.tts;
     final visibleModels = (catalog?.models ?? const <ModelArtifact>[]).where((
       model,
     ) {
+      if (_filterKind != null) {
+        if (ttsOnly &&
+            (model.kind != ModelKind.tts || model.runtime == 'platform')) {
+          return false;
+        }
+        if (!ttsOnly && model.kind != _filterKind) return false;
+      }
       if (settings?.includeExperimental ?? false) return true;
       return model.stage == ModelStage.stable;
     }).toList();
@@ -560,33 +579,42 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
         child: Scaffold(
           backgroundColor: Colors.transparent,
           appBar: AppBar(
-          title: const Text('AI 模型与资源'),
+          title: Text(ttsOnly ? 'TTS 离线音色' : 'AI 模型与资源'),
           actions: [
-            IconButton(
-              tooltip: UiText.translateCurrent('设置签名目录'),
-              onPressed: _busyModel
-                  ? null
-                  : () async {
-                      final value = await _editCatalogUrl(
-                        settings?.catalogUrl ?? '',
-                      );
-                      if (value == null || settings == null || !mounted) {
-                        return;
-                      }
-                      await _saveSettings((
-                        automaticChecks: settings.automaticChecks,
-                        includeExperimental: settings.includeExperimental,
-                        catalogUrl: value,
-                        channel: settings.channel,
-                      ));
-                    },
-              icon: const Icon(Icons.link),
-            ),
-            IconButton(
-              tooltip: UiText.translateCurrent('检查签名目录更新'),
-              onPressed: _checking || _busyModel ? null : () => _checkCatalog(),
-              icon: const Icon(Icons.sync),
-            ),
+            if (_filterKind != null)
+              TextButton(
+                onPressed: () => setState(() => _filterKind = null),
+                child: const Text('全部资源'),
+              ),
+            if (!ttsOnly) ...[
+              IconButton(
+                tooltip: UiText.translateCurrent('设置签名目录'),
+                onPressed: _busyModel
+                    ? null
+                    : () async {
+                        final value = await _editCatalogUrl(
+                          settings?.catalogUrl ?? '',
+                        );
+                        if (value == null || settings == null || !mounted) {
+                          return;
+                        }
+                        await _saveSettings((
+                          automaticChecks: settings.automaticChecks,
+                          includeExperimental: settings.includeExperimental,
+                          catalogUrl: value,
+                          channel: settings.channel,
+                        ));
+                      },
+                icon: const Icon(Icons.link),
+              ),
+              IconButton(
+                tooltip: UiText.translateCurrent('检查签名目录更新'),
+                onPressed: _checking || _busyModel
+                    ? null
+                    : () => _checkCatalog(),
+                icon: const Icon(Icons.sync),
+              ),
+            ],
           ],
         ),
         body: SafeArea(
@@ -600,52 +628,34 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
                   child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
-                      if (catalog != null)
+                      if (catalog != null &&
+                          !ttsOnly &&
+                          (_checking ||
+                              _catalogRollbackAvailable ||
+                              _catalogUpdates.isNotEmpty))
                         Card(
                           child: Padding(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.all(14),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Row(
-                                  children: [
-                                    Icon(Icons.verified_user_outlined),
-                                    SizedBox(width: 8),
-                                    Text('远程目录使用 Ed25519 签名验证'),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  '目录生成于 ${catalog.generatedAt.toLocal()}，'
-                                  '共 ${catalog.models.length} 个资源、'
-                                  '${catalog.bundles.length} 个场景包。',
-                                ),
-                                if (_checking)
-                                  const Padding(
-                                    padding: EdgeInsets.only(top: 12),
-                                    child: LinearProgressIndicator(),
+                                if (_checking) const LinearProgressIndicator(),
+                                if (_catalogRollbackAvailable) ...[
+                                  if (_checking) const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: _checking || _busyModel
+                                        ? null
+                                        : _rollbackCatalog,
+                                    icon: const Icon(
+                                      Icons.settings_backup_restore,
+                                    ),
+                                    label: const Text('回滚上一版目录'),
                                   ),
-                                const SizedBox(height: 12),
-                                OutlinedButton.icon(
-                                  onPressed:
-                                      _checking ||
-                                          _busyModel ||
-                                          !_catalogRollbackAvailable
-                                      ? null
-                                      : _rollbackCatalog,
-                                  icon: const Icon(
-                                    Icons.settings_backup_restore,
-                                  ),
-                                  label: Text(
-                                    _catalogRollbackAvailable
-                                        ? '回滚上一版目录'
-                                        : '暂无可回滚目录',
-                                  ),
-                                ),
+                                ],
                                 if (_catalogUpdates.isNotEmpty) ...[
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: 8),
                                   Text(
-                                    '发现 ${_catalogUpdates.length} 个目录更新候选',
+                                    '发现 ${_catalogUpdates.length} 个目录更新',
                                     style: Theme.of(
                                       context,
                                     ).textTheme.titleSmall,
@@ -653,55 +663,24 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
                                   for (final update in _catalogUpdates)
                                     Text(
                                       update.previousVersion == null
-                                          ? '${update.artifact.name}：新增 '
-                                                '${update.artifact.version}'
-                                          : '${update.artifact.name}：'
-                                                '${update.previousVersion} → '
-                                                '${update.artifact.version}',
+                                          ? '${update.artifact.name}：新增 ${update.artifact.version}'
+                                          : '${update.artifact.name}：${update.previousVersion} → ${update.artifact.version}',
                                     ),
                                 ],
                               ],
                             ),
                           ),
                         ),
-                      if (settings != null) ...[
-                        if (Platform.isAndroid)
-                          SwitchListTile(
-                            title: const Text('仅通过 Wi‑Fi 下载模型'),
-                            subtitle: const Text('Wi‑Fi 不可用时保留下载进度'),
-                            value: _wifiOnlyDownloads,
-                            onChanged: _busyModel || _savingWifiOnly
-                                ? null
-                                : _setWifiOnlyDownloads,
-                          ),
+                      if (settings != null && Platform.isAndroid)
                         SwitchListTile(
-                          title: const Text('启动时自动检查目录'),
-                          subtitle: const Text('严格离线模式下不会发起网络请求'),
-                          value: settings.automaticChecks,
-                          onChanged: _busyModel
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('仅通过 Wi‑Fi 下载模型'),
+                          value: _wifiOnlyDownloads,
+                          onChanged: _busyModel || _savingWifiOnly
                               ? null
-                              : (value) => _saveSettings((
-                                  automaticChecks: value,
-                                  includeExperimental:
-                                      settings.includeExperimental,
-                                  catalogUrl: settings.catalogUrl,
-                                  channel: settings.channel,
-                                )),
+                              : _setWifiOnlyDownloads,
                         ),
-                        SwitchListTile(
-                          title: const Text('显示实验版资源'),
-                          subtitle: const Text('实验版仍需通过完整校验后才会安装'),
-                          value: settings.includeExperimental,
-                          onChanged: _busyModel
-                              ? null
-                              : (value) => _saveSettings((
-                                  automaticChecks: settings.automaticChecks,
-                                  includeExperimental: value,
-                                  catalogUrl: settings.catalogUrl,
-                                  channel: value ? 'experimental' : 'stable',
-                                )),
-                        ),
-                      ],
                       if (active != null && progress != null) ...[
                         const SizedBox(height: 8),
                         LinearProgressIndicator(
@@ -730,13 +709,15 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
                         ),
                       if (catalog != null && _queue.isNotEmpty)
                         _downloadQueue(catalog),
-                      const SizedBox(height: 8),
-                      Text(
-                        settings?.includeExperimental ?? false
-                            ? '稳定版与实验版'
-                            : '稳定版资源',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                      if (!ttsOnly) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          settings?.includeExperimental ?? false
+                              ? '稳定版与实验版'
+                              : '稳定版资源',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ],
                       for (final artifact in models)
                         _artifactCard(
                           artifact,
@@ -760,7 +741,9 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
                             candidate: true,
                           ),
                       ],
-                      if (catalog != null && catalog.bundles.isNotEmpty) ...[
+                      if (catalog != null &&
+                          catalog.bundles.isNotEmpty &&
+                          !ttsOnly) ...[
                         const SizedBox(height: 16),
                         Text(
                           '离线资源组合',
@@ -768,6 +751,42 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
                         ),
                         for (final bundle in catalog.bundles)
                           _bundleTile(bundle, catalog),
+                      ],
+                      if (settings != null && !ttsOnly) ...[
+                        const SizedBox(height: 12),
+                        ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: const Text('目录设置'),
+                          children: [
+                            SwitchListTile(
+                              title: const Text('启动时自动检查目录'),
+                              value: settings.automaticChecks,
+                              onChanged: _busyModel
+                                  ? null
+                                  : (value) => _saveSettings((
+                                      automaticChecks: value,
+                                      includeExperimental:
+                                          settings.includeExperimental,
+                                      catalogUrl: settings.catalogUrl,
+                                      channel: settings.channel,
+                                    )),
+                            ),
+                            SwitchListTile(
+                              title: const Text('显示实验版资源'),
+                              value: settings.includeExperimental,
+                              onChanged: _busyModel
+                                  ? null
+                                  : (value) => _saveSettings((
+                                      automaticChecks: settings.automaticChecks,
+                                      includeExperimental: value,
+                                      catalogUrl: settings.catalogUrl,
+                                      channel: value
+                                          ? 'experimental'
+                                          : 'stable',
+                                    )),
+                            ),
+                          ],
+                        ),
                       ],
                     ],
                   ),
@@ -840,6 +859,43 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
     );
   }
 
+  String _kindLabel(ModelKind kind) => switch (kind) {
+    ModelKind.translation => '文本翻译',
+    ModelKind.ocrDetector ||
+    ModelKind.ocrRecognizer ||
+    ModelKind.ocrOrientation => '文字识别',
+    ModelKind.aiOcr => 'AI 拍照识别',
+    ModelKind.documentLayout => '版面分析',
+    ModelKind.asr => '语音识别',
+    ModelKind.tts || ModelKind.voice => '语音朗读',
+    ModelKind.vad => '语音检测',
+    ModelKind.languageDetection => '语种识别',
+    ModelKind.audioDenoise => '音频降噪',
+    ModelKind.punctuation => '标点恢复',
+    ModelKind.imageInpainting => '图像修复',
+    ModelKind.font => '字体资源',
+    ModelKind.dictionary => '音素词典',
+  };
+
+  String? _artifactSummary(
+    ModelArtifact artifact,
+    List<String> dependencies,
+  ) {
+    if (dependencies.length > 1) {
+      return '包含 ${dependencies.length} 个关联组件';
+    }
+    final languages = artifact.languages
+        .where(
+          (code) =>
+              code != 'multilingual' && code != 'installed-voice-locales',
+        )
+        .toList();
+    if (languages.length > 2) {
+      return '支持 ${languages.length} 种语言';
+    }
+    return null;
+  }
+
   Widget _artifactCard(
     ModelArtifact artifact,
     ModelCatalogPayload catalog, {
@@ -849,6 +905,17 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
   }) {
     final compatible = _canDownload(artifact);
     final dependencies = catalog.resolveDependencies([artifact.id]);
+    final summary = _artifactSummary(artifact, dependencies);
+    final statusTags = [
+      if (artifact.stage == ModelStage.experimental) '实验',
+      if (candidate) '待验证',
+      if (!compatible) '当前平台未验证',
+    ];
+    final metadata = [
+      _kindLabel(artifact.kind),
+      if (artifact.sizeBytes > 0) _amount(artifact.sizeBytes),
+      artifact.publisher,
+    ].join(' · ');
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
@@ -873,35 +940,40 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       Text(
-                        '${artifact.publisher} · ${artifact.version} · '
-                        '${artifact.stage.name}',
+                        metadata,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),
                 ),
-                if (artifact.stage == ModelStage.experimental)
-                  const Chip(label: Text('实验')),
-                if (candidate) const Chip(label: Text('待验证')),
               ],
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                Chip(label: Text(artifact.kind.name)),
-                Chip(label: Text(artifact.runtime)),
-                Chip(label: Text(_amount(artifact.sizeBytes))),
-                Chip(label: Text(artifact.license)),
-                if (!compatible) const Chip(label: Text('当前平台未验证')),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              dependencies.length > 1
-                  ? '按需同时安装 ${dependencies.length} 个依赖模型。'
-                  : artifact.changelog,
-            ),
+            if (statusTags.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final tag in statusTags)
+                    Chip(
+                      label: Text(tag),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                ],
+              ),
+            ],
+            if (summary != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                summary,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,

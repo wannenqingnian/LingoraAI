@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart' hide Text, Tooltip;
 import 'package:flutter/services.dart';
 
+import 'glossary.dart';
 import 'history_store.dart';
 import 'language_names.dart';
 import 'language_picker.dart';
@@ -356,9 +357,21 @@ class _ConversationPageState extends State<ConversationPage> {
   }) async {
     await _translationSubscription?.cancel();
     final targetLanguage = _otherLanguage(side);
-    final memories = [
+    final terms = await widget.store.safeGlossaryTerms(
+      source: sourceLanguage,
+      target: targetLanguage,
+    );
+    final matchedGlossary = matchingGlossary(source, terms);
+    final rawMemories = [
       for (final turn in _turns.reversed.take(4))
-        '`${turn.source}` translates to `${turn.target}`',
+        (source: turn.source, target: turn.target),
+    ];
+    final memories = [
+      for (final entry in filterConflictingMemories(
+        rawMemories,
+        matchedGlossary,
+      ))
+        '`${entry.source}` translates to `${entry.target}`',
     ];
     final buffer = StringBuffer();
     final complete = Completer<void>();
@@ -371,6 +384,7 @@ class _ConversationPageState extends State<ConversationPage> {
                 targetLanguage,
                 source,
                 source: sourceLanguage,
+                glossary: matchedGlossary,
                 memories: memories,
                 preferences: widget.preferences,
               ),

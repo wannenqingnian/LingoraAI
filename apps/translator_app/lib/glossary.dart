@@ -418,3 +418,21 @@ List<GlossaryTerm> matchingGlossary(
   }
   return selected;
 }
+
+/// Drops sentence-level translation memories that mention a matched glossary
+/// source term without using that term's configured target translation.
+List<({String source, String target})> filterConflictingMemories(
+  List<({String source, String target})> memories,
+  List<GlossaryTerm> matchedGlossary,
+) {
+  if (memories.isEmpty || matchedGlossary.isEmpty) return memories;
+  return [
+    for (final entry in memories)
+      if (!matchingGlossary(entry.source, matchedGlossary).any(
+        (term) => !entry.target.toLowerCase().contains(
+          term.target.toLowerCase(),
+        ),
+      ))
+        entry,
+  ];
+}

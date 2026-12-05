@@ -105,6 +105,32 @@ void main() {
       prompt,
       contains('Keep {target}, {text}, {terms}, and {style} literal.'),
     );
-    expect(prompt, contains('Reference the following translations'));
+    expect(prompt, contains('Translation preferences:'));
+    expect(prompt, isNot(contains('Reference the following translations')));
+
+    final withGlossary = model.prompt(
+      'zh',
+      'Orbit status',
+      source: 'en',
+      glossary: const [
+        (
+          source: 'Orbit',
+          target: '轨道',
+          sourceLanguage: 'en',
+          targetLanguage: 'zh',
+          domain: '',
+          priority: 1,
+        ),
+      ],
+      preferences: const TranslationPreferences(
+        style: TranslationStyle.custom,
+        customInstruction: 'Use a restrained editorial voice.',
+        tone: 'calm',
+      ),
+    );
+    expect(
+      withGlossary,
+      contains('Reference the following translations:\n`Orbit` translates to `轨道`'),
+    );
   });
 }

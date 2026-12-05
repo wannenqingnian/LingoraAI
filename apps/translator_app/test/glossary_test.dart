@@ -109,4 +109,48 @@ void main() {
       expect(decoded.first.target, terms.first.target, reason: extension);
     }
   });
+
+  test(
+    'auto source glossary filters conflicting memories and keeps term heading',
+    () async {
+      final store = await HistoryStore.open(
+        factory: databaseFactoryFfi,
+        path: inMemoryDatabasePath,
+      );
+      addTearDown(store.close);
+      final enRule = term('Moon Gate', '月门定制');
+      final jaRule = term('さくら', '樱花定制', from: 'ja');
+      await store.saveGlossaryTerm(enRule);
+      await store.saveGlossaryTerm(jaRule);
+
+      final autoTerms = await store.safeGlossaryTerms(
+        source: 'auto',
+        target: 'zh',
+      );
+      expect(autoTerms, [enRule, jaRule]);
+
+      final matched = matchingGlossary('Open the Moon Gate', autoTerms);
+      expect(matched, [enRule]);
+
+      final memories = [
+        (source: 'Open the Moon Gate', target: '打开月亮门'),
+        (source: 'Goodbye friend', target: '再见朋友'),
+      ];
+      final kept = filterConflictingMemories(memories, matched);
+      expect(kept, [(source: 'Goodbye friend', target: '再见朋友')]);
+
+      final model = await TranslationModel.load();
+      final combinedPrompt = model.prompt(
+        'zh',
+        'Open the Moon Gate',
+        source: 'auto',
+        glossary: matched,
+        memories: [
+          for (final entry in kept) '`${entry.source}` translates to `${entry.target}`',
+        ],
+      );
+      expect(combinedPrompt, contains('Reference the following translations:\n`Moon Gate` translates to `月门定制`'));
+      expect(combinedPrompt, isNot(contains('打开月亮门')));
+    },
+  );
 }
