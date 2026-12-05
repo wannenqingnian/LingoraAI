@@ -196,12 +196,12 @@ class _HistoryPageState extends State<HistoryPage> {
     }
   }
 
-  Future<void> _deleteAllData() async {
+  Future<void> _clearHistory() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('永久删除全部个人数据？'),
-        content: const Text('本机历史、收藏、术语、语言使用记录和个性化偏好将被清空。已安装模型不会被删除。'),
+        title: const Text('清空翻译历史？'),
+        content: const Text('这会删除全部翻译记录，包括收藏。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -209,7 +209,7 @@ class _HistoryPageState extends State<HistoryPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('永久删除'),
+            child: const Text('删除'),
           ),
         ],
       ),
@@ -217,13 +217,8 @@ class _HistoryPageState extends State<HistoryPage> {
     if (confirmed != true) return;
     await _update(() async {
       _selected.clear();
-      await widget.store.deleteAllUserData();
+      await widget.store.clearHistory();
     });
-    if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('全部本地个人数据已删除。')));
-    }
   }
 
   Future<void> _setRetention(int? days) async {
@@ -265,7 +260,7 @@ class _HistoryPageState extends State<HistoryPage> {
                 unawaited(_cleanupNow());
                 break;
               case 'delete':
-                unawaited(_deleteAllData());
+                unawaited(_clearHistory());
                 break;
             }
           },
@@ -273,7 +268,7 @@ class _HistoryPageState extends State<HistoryPage> {
             PopupMenuItem(value: 'export', child: Text('导出本地备份')),
             PopupMenuItem(value: 'restore', child: Text('恢复本地备份')),
             PopupMenuItem(value: 'cleanup', child: Text('立即清理过期历史')),
-            PopupMenuItem(value: 'delete', child: Text('删除全部个人数据')),
+            PopupMenuItem(value: 'delete', child: Text('清空翻译历史')),
           ],
         ),
       ],

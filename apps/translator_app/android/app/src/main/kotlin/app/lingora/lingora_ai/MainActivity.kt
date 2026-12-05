@@ -18,6 +18,7 @@ import android.os.BatteryManager
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.os.Handler
 import android.content.Intent
 import android.content.ContentValues
 import android.content.ComponentName
@@ -31,6 +32,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.os.Bundle
 import androidx.core.content.FileProvider
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -41,9 +43,10 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
+class MainActivity : FlutterActivity() {
     private external fun nativeRecognizeSenseVoice(
         modelPath: String,
         tokensPath: String,
@@ -84,6 +87,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         lexiconPath: String,
         dataDir: String,
         ruleFsts: String,
+        supertonicLanguage: String,
         text: String,
         outputPath: String,
         speakerId: Int,
@@ -122,7 +126,9 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     @Volatile
     private var recordingPeakLevel = 0.0
     private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private var ttsInitialization: CompletableFuture<Boolean>? = null
+    private var waitingForTts: MethodChannel.Result? = null
+    private val ttsHandler by lazy { Handler(mainLooper) }
     private var localTtsPlayer: MediaPlayer? = null
     private var pendingLocalTts: MethodChannel.Result? = null
     private var localTtsFocusHeld = false
@@ -219,7 +225,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 result.notImplemented()
             }
         }
-        tts = TextToSpeech(this, this)
+        initializeSystemTts()
         val speechCapture = StreamingSpeechCapture(this) {
             recording || recordingPath != null
         }
@@ -254,9 +260,9 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     call.argument<String>("language"),
                     result,
                 )
-                "offlineTtsAvailable" -> result.success(
-                    offlineTtsAvailable(call.argument<String>("language")),
-                )
+                "offlineTtsAvailable" -> systemTtsReady().thenAccept { ready ->
+                    result.success(ready && offlineTtsAvailable(call.argument<String>("language")))
+                }
                 "speak" -> speak(
                     call.argument<String>("text"),
                     call.argument<String>("language"),
@@ -267,6 +273,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     call.argument<String>("ttsLexiconPath"),
                     call.argument<String>("ttsDataDir"),
                     call.argument<String>("ttsRuleFsts"),
+                    call.argument<Boolean>("ttsSupertonic") == true,
                     call.argument<Int>("ttsSpeakerId") ?: 0,
                     result,
                 )
@@ -914,6 +921,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         localLexiconPath: String?,
         localDataDir: String?,
         localRuleFsts: String?,
+        supertonic: Boolean,
         localSpeakerId: Int,
         result: MethodChannel.Result,
     ) {
@@ -921,14 +929,15 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             result.error("tts", "没有可朗读的文本。", null)
             return
         }
-        if (!localModelPath.isNullOrBlank() && !localTokensPath.isNullOrBlank()) {
+        if (!localModelPath.isNullOrBlank() && (supertonic || !localTokensPath.isNullOrBlank())) {
             speakLocal(
                 text,
                 localModelPath,
-                localTokensPath,
+                localTokensPath.orEmpty(),
                 localLexiconPath,
                 localDataDir,
                 localRuleFsts,
+                if (supertonic) language.orEmpty() else "",
                 localSpeakerId,
                 rate,
                 volume,
@@ -936,12 +945,33 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             )
             return
         }
-        val engine = tts
-        if (engine == null || !ttsReady) {
-            result.error("tts", "系统语音引擎尚未就绪。", null)
+        waitingForTts?.success(null)
+        waitingForTts = result
+        systemTtsReady().thenAccept { ready ->
+            if (waitingForTts !== result) return@thenAccept
+            waitingForTts = null
+            val engine = tts
+            if (ready && engine != null) {
+                speakSystem(engine, text, language, rate, volume, result)
+            } else {
+                result.error("tts_engine_unavailable", null, null)
+            }
+        }
+    }
+
+    private fun speakSystem(
+        engine: TextToSpeech,
+        text: String,
+        language: String?,
+        rate: Double,
+        volume: Double,
+        result: MethodChannel.Result,
+    ) {
+        val locale = language?.let(::localeFor) ?: Locale.getDefault()
+        if (engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
+            result.error("tts_voice_unavailable", null, null)
             return
         }
-        engine.language = language?.let(::localeFor) ?: Locale.getDefault()
         engine.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
@@ -976,18 +1006,19 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         lexiconPath: String?,
         dataDir: String?,
         ruleFsts: String?,
+        supertonicLanguage: String,
         speakerId: Int,
         rate: Double,
         volume: Double,
         result: MethodChannel.Result,
     ) {
-        if (!File(modelPath).isFile || !File(tokensPath).isFile) {
+        if (!File(modelPath).isFile || (supertonicLanguage.isEmpty() && !File(tokensPath).isFile)) {
             result.error("tts", "本地 TTS 模型或词表不存在。", null)
             return
         }
         val output = File(
             File(cacheDir, "tts").apply { mkdirs() },
-            "${ttsCacheKey(text, modelPath, speakerId, rate)}.wav",
+            "${ttsCacheKey(text, modelPath, speakerId, rate, supertonicLanguage)}.wav",
         )
         pendingLocalTts = result
         if (output.isFile && output.length() > 44L) {
@@ -995,31 +1026,31 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             return
         }
         recorderExecutor.execute {
+            val staging = File(output.parentFile, "${output.name}.${UUID.randomUUID()}.tmp")
             val synthesized = nativeSynthesizeSherpaTts(
                 modelPath,
                 tokensPath,
                 lexiconPath ?: "",
                 dataDir ?: "",
                 ruleFsts ?: "",
+                supertonicLanguage,
                 text,
-                output.path,
+                staging.path,
                 speakerId,
                 rate.coerceIn(0.5, 2.0).toFloat(),
             )
+            if (!synthesized) Log.w("LingoraTts", nativeTtsError())
             runOnUiThread {
-                if (pendingLocalTts !== result) {
-                    if (output.exists()) output.delete()
-                    return@runOnUiThread
+                try {
+                    if (pendingLocalTts !== result) return@runOnUiThread
+                    if (!synthesized || staging.length() <= 44L || !staging.renameTo(output)) {
+                        completeLocalTts(result, "本地 TTS 推理失败。")
+                        return@runOnUiThread
+                    }
+                    playLocalFile(output, volume, result)
+                } finally {
+                    staging.delete()
                 }
-                if (!synthesized || !output.isFile || output.length() <= 44L) {
-                    if (output.exists()) output.delete()
-                    completeLocalTts(
-                        result,
-                        nativeTtsError().ifBlank { "本地 TTS 推理失败。" },
-                    )
-                    return@runOnUiThread
-                }
-                playLocalFile(output, volume, result)
             }
         }
     }
@@ -1082,6 +1113,8 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun stopSpeaking(result: MethodChannel.Result) {
+        waitingForTts?.success(null)
+        waitingForTts = null
         tts?.stop()
         localTtsPlayer?.stop()
         localTtsPlayer?.release()
@@ -1098,10 +1131,12 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         modelPath: String,
         speakerId: Int,
         rate: Double,
+        language: String,
     ): String {
         val model = File(modelPath)
         val material = listOf(
             text,
+            language,
             model.absolutePath,
             model.length().toString(),
             model.lastModified().toString(),
@@ -1138,7 +1173,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
 
     private fun offlineTtsAvailable(language: String?): Boolean {
         val engine = tts
-        if (engine == null || !ttsReady) return false
+        if (engine == null) return false
         val locale = language?.let(::localeFor) ?: Locale.getDefault()
         val voices = engine.voices ?: return false
         return voices.any { voice ->
@@ -1248,9 +1283,28 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         else -> Locale.forLanguageTag(code)
     }
 
-    override fun onInit(status: Int) {
-        ttsReady = status == TextToSpeech.SUCCESS
-        if (!ttsReady) return
+    private fun systemTtsReady(): CompletableFuture<Boolean> =
+        ttsInitialization?.takeUnless { it.getNow(true) == false } ?: initializeSystemTts()
+
+    private fun initializeSystemTts(): CompletableFuture<Boolean> {
+        tts?.shutdown()
+        val initialization = CompletableFuture<Boolean>()
+        ttsInitialization = initialization
+        val timeout = Runnable { initialization.complete(false) }
+        ttsHandler.postDelayed(timeout, 5_000L)
+        tts = TextToSpeech(this) { status ->
+            ttsHandler.post {
+                if (ttsInitialization !== initialization || initialization.isDone) return@post
+                ttsHandler.removeCallbacks(timeout)
+                val ready = status == TextToSpeech.SUCCESS
+                if (ready) listenForUtterances()
+                initialization.complete(ready)
+            }
+        }
+        return initialization
+    }
+
+    private fun listenForUtterances() {
         tts?.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
@@ -1382,8 +1436,15 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         releaseDownloadService()
         recording = false
         recorderExecutor.shutdownNow()
+        waitingForTts?.success(null)
+        waitingForTts = null
+        ttsHandler.removeCallbacksAndMessages(null)
+        ttsInitialization?.complete(false)
+        ttsInitialization = null
+        completePendingUtterances()
         tts?.stop()
         tts?.shutdown()
+        tts = null
         localTtsPlayer?.release()
         localTtsPlayer = null
         abandonLocalTtsFocus()

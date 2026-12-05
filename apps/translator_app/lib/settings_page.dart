@@ -379,7 +379,7 @@ class _SettingsPageState extends State<SettingsPage> {
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _status = '系统 TTS 不可用 · $error');
+      if (mounted) setState(() => _status = speechPlaybackError(error));
     }
   }
 

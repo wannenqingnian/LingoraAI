@@ -93,6 +93,7 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeSynthesizeSherpaTts(
     jstring lexicon_path,
     jstring data_dir,
     jstring rule_fsts,
+    jstring supertonic_language,
     jstring text,
     jstring output_path,
     jint speaker_id,
@@ -105,18 +106,42 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeSynthesizeSherpaTts(
         const auto lexicon = read_string(env, lexicon_path);
         const auto data = read_string(env, data_dir);
         const auto rules = read_string(env, rule_fsts);
+        const auto language = read_string(env, supertonic_language);
         const auto input = read_string(env, text);
         const auto output = read_string(env, output_path);
-        if (model.empty() || tokens.empty() || input.empty() || output.empty()) {
-            throw std::runtime_error("The TTS model, tokens, text and output paths are required.");
+        if (model.empty() || input.empty() || output.empty()) {
+            throw std::runtime_error("The TTS model, text and output paths are required.");
         }
 
-        SherpaOnnxOfflineTtsConfig config;
-        std::memset(&config, 0, sizeof(config));
-        config.model.vits.model = model.c_str();
-        config.model.vits.tokens = tokens.c_str();
-        config.model.vits.lexicon = lexicon.empty() ? nullptr : lexicon.c_str();
-        config.model.vits.data_dir = data.empty() ? nullptr : data.c_str();
+        SherpaOnnxOfflineTtsConfig config{};
+        const auto directory = model.substr(0, model.find_last_of('/') + 1);
+        const auto duration = directory + "duration_predictor.int8.onnx";
+        const auto encoder = directory + "text_encoder.int8.onnx";
+        const auto estimator = directory + "vector_estimator.int8.onnx";
+        const auto vocoder = directory + "vocoder.int8.onnx";
+        const auto tts_json = directory + "tts.json";
+        const auto indexer = directory + "unicode_indexer.bin";
+        const auto voice = directory + "voice.bin";
+        if (language.empty()) {
+            if (tokens.empty()) throw std::runtime_error("VITS requires a token table.");
+            config.model.vits.model = model.c_str();
+            config.model.vits.tokens = tokens.c_str();
+            config.model.vits.lexicon = lexicon.empty() ? nullptr : lexicon.c_str();
+            config.model.vits.data_dir = data.empty() ? nullptr : data.c_str();
+        } else {
+            if (language.size() != 2 ||
+                language.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != std::string::npos) {
+                throw std::runtime_error("Supertonic requires a two-letter language code.");
+            }
+            auto& supertonic = config.model.supertonic;
+            supertonic.duration_predictor = duration.c_str();
+            supertonic.text_encoder = encoder.c_str();
+            supertonic.vector_estimator = estimator.c_str();
+            supertonic.vocoder = vocoder.c_str();
+            supertonic.tts_json = tts_json.c_str();
+            supertonic.unicode_indexer = indexer.c_str();
+            supertonic.voice_style = voice.c_str();
+        }
         config.model.num_threads = 2;
         config.model.provider = "cpu";
         config.model.debug = 0;
@@ -126,7 +151,7 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeSynthesizeSherpaTts(
 
         tts = SherpaOnnxCreateOfflineTts(&config);
         if (tts == nullptr) {
-            throw std::runtime_error("sherpa-onnx could not load the VITS TTS model.");
+            throw std::runtime_error("sherpa-onnx could not load the TTS model.");
         }
         const auto speakers = SherpaOnnxOfflineTtsNumSpeakers(tts);
         const auto selected_speaker = std::clamp(
@@ -134,11 +159,20 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeSynthesizeSherpaTts(
             0,
             std::max(0, speakers - 1));
         const auto speech_rate = std::clamp(speed, 0.5f, 2.0f);
-        audio = SherpaOnnxOfflineTtsGenerate(
-            tts,
-            input.c_str(),
-            selected_speaker,
-            speech_rate);
+        if (language.empty()) {
+            audio = SherpaOnnxOfflineTtsGenerate(
+                tts, input.c_str(), selected_speaker, speech_rate);
+        } else {
+            const auto extra = "{\"lang\":\"" + language + "\"}";
+            SherpaOnnxGenerationConfig generation{};
+            generation.sid = selected_speaker;
+            generation.speed = speech_rate;
+            generation.silence_scale = config.silence_scale;
+            generation.num_steps = 8;
+            generation.extra = extra.c_str();
+            audio = SherpaOnnxOfflineTtsGenerateWithConfig(
+                tts, input.c_str(), &generation, nullptr, nullptr);
+        }
         if (audio == nullptr) {
             throw std::runtime_error("The TTS model did not generate audio.");
         }

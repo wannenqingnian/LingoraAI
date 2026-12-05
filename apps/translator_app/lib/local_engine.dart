@@ -13,9 +13,92 @@ abstract interface class TranslationEngine {
   Stream<List<int>> translate(String modelPath, String prompt);
 }
 
+typedef _InferenceConfig = ({
+  int threads,
+  int context,
+  int gpuLayers,
+  bool reuse,
+});
+
 final class LocalEngine implements TranslationEngine {
   const LocalEngine();
   static final _gate = _SerialInferenceGate();
+  static Timer? _idleTimer;
+  static var _warmRevision = 0;
+  static var _foreground = true;
+
+  static _InferenceConfig _config(
+    int reservedBytes, {
+    required bool allowReuse,
+  }) => (
+    threads: InferenceRuntimeConfiguration.inferenceThreads,
+    context: InferenceRuntimeConfiguration.contextLength,
+    gpuLayers: InferenceRuntimeConfiguration.gpuLayers,
+    reuse:
+        allowReuse &&
+        Platform.isAndroid &&
+        _foreground &&
+        reservedBytes > 0 &&
+        reservedBytes <=
+            InferenceRuntimeConfiguration.warmTranslationBudgetBytes,
+  );
+
+  static void setForeground(bool foreground) {
+    _foreground = foreground;
+    if (!foreground) releaseWarmModel();
+  }
+
+  static void releaseWarmModel() {
+    if (!Platform.isAndroid) return;
+    _idleTimer?.cancel();
+    _warmRevision++;
+    unawaited(Isolate.run(_dropIdleSession).catchError((Object _) {}));
+  }
+
+  static void _dropIdleSession() {
+    final library = DynamicLibrary.open('liblingora_ai.so');
+    if (library.providesSymbol('lingora_drop_idle_translation')) {
+      library.lookupFunction<Void Function(), void Function()>(
+        'lingora_drop_idle_translation',
+      )();
+    }
+  }
+
+  static void _expireIdleModel(int revision) {
+    if (revision != _warmRevision) {
+      releaseWarmModel();
+      return;
+    }
+    _idleTimer?.cancel();
+    _idleTimer = Timer(const Duration(seconds: 20), releaseWarmModel);
+  }
+
+  static Future<void> prefetchModel(String modelPath, int modelBytes) async {
+    final reservedBytes = (modelBytes * 1.5).round();
+    final config = _config(reservedBytes, allowReuse: true);
+    if (!config.reuse) return;
+    final revision = _warmRevision;
+    try {
+      await InferenceRuntime.schedule(InferenceTaskKind.translation, () async {
+        final release = await _gate.enter();
+        ModelResourceReservation? reservation;
+        try {
+          if (revision != _warmRevision) return;
+          reservation = await InferenceRuntime.reserve(
+            modelId: modelPath,
+            memoryBytes: reservedBytes,
+          );
+          await Isolate.run(() => _NativeEngine().warm(modelPath, config));
+          _expireIdleModel(revision);
+        } finally {
+          await reservation?.release();
+          release();
+        }
+      });
+    } on Object {
+      // The real translation request can still open the model on demand.
+    }
+  }
 
   @override
   Stream<List<int>> translate(String modelPath, String prompt) => translatePlan(
@@ -28,6 +111,7 @@ final class LocalEngine implements TranslationEngine {
     TranslationPlan prompts, {
     void Function(int)? onSegment,
     Future<void>? cancelSignal,
+    bool allowReuse = false,
   }) {
     final finished = Completer<void>();
     var cancelled = false;
@@ -93,16 +177,20 @@ final class LocalEngine implements TranslationEngine {
               } on FileSystemException {
                 // The native loader reports missing model files consistently.
               }
-              if (modelBytes > 0) {
+              final reservedBytes = (modelBytes * 1.5).round();
+              if (reservedBytes > 0) {
                 reservation = await InferenceRuntime.reserve(
                   modelId: modelPath,
-                  memoryBytes: (modelBytes * 1.5).round(),
+                  memoryBytes: reservedBytes,
                 );
               }
               if (cancelled) {
                 finish();
                 return;
               }
+              final config = _config(reservedBytes, allowReuse: allowReuse);
+              final revision = _warmRevision;
+              if (config.reuse) _idleTimer?.cancel();
               await Isolate.spawn(
                 _run,
                 (
@@ -110,15 +198,13 @@ final class LocalEngine implements TranslationEngine {
                   modelPath: modelPath,
                   prompts: prompts,
                   libraryName: Platform.isAndroid ? 'liblingora_ai.so' : null,
-                  inferenceThreads:
-                      InferenceRuntimeConfiguration.inferenceThreads,
-                  contextLength: InferenceRuntimeConfiguration.contextLength,
-                  gpuLayers: InferenceRuntimeConfiguration.gpuLayers,
+                  config: config,
                 ),
                 onExit: events.sendPort,
                 onError: events.sendPort,
               );
               await finished.future;
+              if (config.reuse) _expireIdleModel(revision);
             } finally {
               await reservation?.release();
             }
@@ -145,9 +231,7 @@ final class LocalEngine implements TranslationEngine {
       String modelPath,
       TranslationPlan prompts,
       String? libraryName,
-      int inferenceThreads,
-      int contextLength,
-      int gpuLayers,
+      _InferenceConfig config,
     })
     args,
   ) async {
@@ -162,9 +246,7 @@ final class LocalEngine implements TranslationEngine {
         args.prompts,
         args.events,
         () => cancelled,
-        inferenceThreads: args.inferenceThreads,
-        contextLength: args.contextLength,
-        gpuLayers: args.gpuLayers,
+        config: args.config,
       );
       args.events.send(true);
     } catch (error) {
@@ -204,26 +286,52 @@ final class _NativeEngine {
 
   final DynamicLibrary _library;
 
+  bool get _supportsReuse =>
+      _library.providesSymbol('lingora_load_reusable') &&
+      _library.providesSymbol('lingora_close_reusable');
+
+  Pointer<Void> _load(String path, _InferenceConfig config, bool reuse) {
+    final nativePath = path.toNativeUtf8();
+    try {
+      final symbol = reuse
+          ? 'lingora_load_reusable'
+          : 'lingora_load_with_config';
+      if (_library.providesSymbol(symbol)) {
+        return _library.lookupFunction<
+          Pointer<Void> Function(Pointer<Utf8>, Int32, Int32, Int32),
+          Pointer<Void> Function(Pointer<Utf8>, int, int, int)
+        >(symbol)(nativePath, config.threads, config.context, config.gpuLayers);
+      }
+      return _library.lookupFunction<
+        Pointer<Void> Function(Pointer<Utf8>),
+        Pointer<Void> Function(Pointer<Utf8>)
+      >('lingora_load')(nativePath);
+    } finally {
+      calloc.free(nativePath);
+    }
+  }
+
+  void _close(Pointer<Void> session, bool reuse) {
+    _library.lookupFunction<
+      Void Function(Pointer<Void>),
+      void Function(Pointer<Void>)
+    >(reuse ? 'lingora_close_reusable' : 'lingora_close')(session);
+  }
+
+  void warm(String path, _InferenceConfig config) {
+    if (!_supportsReuse) return;
+    final session = _load(path, config, true);
+    if (session != nullptr) _close(session, true);
+  }
+
   Future<void> run(
     String path,
     TranslationPlan prompts,
     SendPort events,
     bool Function() cancelled, {
-    required int inferenceThreads,
-    required int contextLength,
-    required int gpuLayers,
+    required _InferenceConfig config,
   }) async {
-    final load = _library
-        .lookupFunction<
-          Pointer<Void> Function(Pointer<Utf8>),
-          Pointer<Void> Function(Pointer<Utf8>)
-        >('lingora_load');
-    final loadWithConfig = _library.providesSymbol('lingora_load_with_config')
-        ? _library.lookupFunction<
-            Pointer<Void> Function(Pointer<Utf8>, Int32, Int32, Int32),
-            Pointer<Void> Function(Pointer<Utf8>, int, int, int)
-          >('lingora_load_with_config')
-        : null;
+    final reuse = config.reuse && _supportsReuse;
     final begin = _library
         .lookupFunction<
           Int32 Function(Pointer<Void>, Pointer<Utf8>),
@@ -234,27 +342,14 @@ final class _NativeEngine {
           Int32 Function(Pointer<Void>, Pointer<Uint8>, Int32),
           int Function(Pointer<Void>, Pointer<Uint8>, int)
         >('lingora_next');
-    final close = _library
-        .lookupFunction<
-          Void Function(Pointer<Void>),
-          void Function(Pointer<Void>)
-        >('lingora_close');
     final error = _library
         .lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>(
           'lingora_error',
         );
-    final nativePath = path.toNativeUtf8();
     final buffer = calloc<Uint8>(8192);
     var session = nullptr.cast<Void>();
     try {
-      session =
-          loadWithConfig?.call(
-            nativePath,
-            inferenceThreads,
-            contextLength,
-            gpuLayers,
-          ) ??
-          load(nativePath);
+      session = _load(path, config, reuse);
       if (session == nullptr) throw StateError(error().toDartString());
       for (final (index, segment) in prompts.segments.indexed) {
         await Future<void>.delayed(Duration.zero);
@@ -285,9 +380,8 @@ final class _NativeEngine {
       }
       if (prompts.after.isNotEmpty) events.send(utf8.encode(prompts.after));
     } finally {
-      if (session != nullptr) close(session);
+      if (session != nullptr) _close(session, reuse);
       calloc.free(buffer);
-      calloc.free(nativePath);
     }
   }
 }

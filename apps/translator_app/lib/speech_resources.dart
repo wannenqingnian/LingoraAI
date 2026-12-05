@@ -34,9 +34,9 @@ final class InstalledTts {
   const InstalledTts({
     required this.resource,
     required this.model,
-    required this.tokens,
     required this.speakerId,
     required this.voice,
+    this.tokens,
     this.lexicon,
     this.dataDir,
     this.ruleFsts,
@@ -44,7 +44,7 @@ final class InstalledTts {
 
   final SpeechResource resource;
   final File model;
-  final File tokens;
+  final File? tokens;
   final File? lexicon;
   final Directory? dataDir;
   final int speakerId;
@@ -72,6 +72,7 @@ class SpeechResource {
     this.voices = const [],
     this.ruleFsts = const [],
     this.lexiconResourceId,
+    this.ttsFiles = const [],
     this.streaming = false,
     this.asrFiles = const ['model.int8.onnx', 'tokens.txt'],
   });
@@ -94,6 +95,7 @@ class SpeechResource {
   final List<SpeechVoice> voices;
   final List<String> ruleFsts;
   final String? lexiconResourceId;
+  final List<String> ttsFiles;
   final bool streaming;
   final List<String> asrFiles;
 
@@ -119,6 +121,7 @@ class SpeechResource {
     ],
     ruleFsts: (json['ruleFsts'] as List? ?? const []).cast<String>(),
     lexiconResourceId: json['lexiconResourceId'] as String?,
+    ttsFiles: (json['ttsFiles'] as List?)?.cast<String>() ?? const [],
     streaming: json['streaming'] as bool? ?? false,
     asrFiles:
         (json['asrFiles'] as List?)?.cast<String>() ??
@@ -163,6 +166,29 @@ class SpeechResources {
         continue;
       }
       final directory = await modelDirectory(resource);
+      final resourceVoices = resource.voices.isEmpty
+          ? [
+              SpeechVoice(
+                id: resource.id,
+                name: resource.name,
+                gender: 'unspecified',
+                speakerId: resource.speakerId,
+              ),
+            ]
+          : resource.voices;
+      if (resource.ttsFiles.isNotEmpty) {
+        for (final resourceVoice in resourceVoices) {
+          installed.add(
+            InstalledTts(
+              resource: resource,
+              model: File('${directory.path}/${resource.ttsFiles.first}'),
+              speakerId: resourceVoice.speakerId,
+              voice: resourceVoice,
+            ),
+          );
+        }
+        continue;
+      }
       final files =
           (await directory.list(recursive: true, followLinks: false).toList())
               .whereType<File>()
@@ -198,16 +224,6 @@ class SpeechResources {
                 .map((file) => file.path)
                 .toList()
               ..sort();
-        final resourceVoices = resource.voices.isEmpty
-            ? [
-                SpeechVoice(
-                  id: resource.id,
-                  name: resource.name,
-                  gender: 'unspecified',
-                  speakerId: resource.speakerId,
-                ),
-              ]
-            : resource.voices;
         for (final resourceVoice in resourceVoices) {
           installed.add(
             InstalledTts(
@@ -276,6 +292,9 @@ class SpeechResources {
     }
     if (resource.type == SpeechResourceType.tts) {
       final directory = await modelDirectory(resource);
+      if (resource.ttsFiles.isNotEmpty) {
+        return _hasTtsFiles(directory, resource.ttsFiles);
+      }
       if (!await directory.exists()) return false;
       final files =
           (await directory.list(recursive: true, followLinks: false).toList())
@@ -406,12 +425,17 @@ class SpeechResources {
       '${destination.path}.backup-${DateTime.now().microsecondsSinceEpoch}',
     );
     try {
-      await extractFileToDisk(
-        staged.path,
-        extraction.path,
-        throwOnError: true,
-        maxSize: resource.sizeBytes * 5,
-        bufferSize: 256 * 1024,
+      final archivePath = staged.path;
+      final extractionPath = extraction.path;
+      final maximumBytes = resource.sizeBytes * 5;
+      await Isolate.run(
+        () => extractFileToDisk(
+          archivePath,
+          extractionPath,
+          throwOnError: true,
+          maxSize: maximumBytes,
+          bufferSize: 256 * 1024,
+        ),
       );
       final entries = await extraction
           .list(recursive: true, followLinks: false)
@@ -421,17 +445,27 @@ class SpeechResources {
       }
       final files = entries.whereType<File>().toList();
       Directory? source;
-      for (final model in files.where(
-        (file) => file.path.toLowerCase().endsWith('.onnx'),
-      )) {
-        final tokens = File('${model.parent.path}/tokens.txt');
-        if (await tokens.exists()) {
-          source = model.parent;
-          break;
+      if (resource.ttsFiles.isNotEmpty) {
+        for (final file in files) {
+          if (file.uri.pathSegments.last == resource.ttsFiles.first &&
+              await _hasTtsFiles(file.parent, resource.ttsFiles)) {
+            source = file.parent;
+            break;
+          }
+        }
+      } else {
+        for (final model in files.where(
+          (file) => file.path.toLowerCase().endsWith('.onnx'),
+        )) {
+          final tokens = File('${model.parent.path}/tokens.txt');
+          if (await tokens.exists()) {
+            source = model.parent;
+            break;
+          }
         }
       }
       if (source == null) {
-        throw const FormatException('TTS 归档缺少 ONNX 模型或 tokens.txt。');
+        throw const FormatException('TTS 归档缺少完整的模型文件。');
       }
       for (final entry
           in await source.list(recursive: true, followLinks: false).toList()) {
@@ -466,6 +500,17 @@ class SpeechResources {
       }
       if (await staged.exists()) await staged.delete();
     }
+  }
+
+  static Future<bool> _hasTtsFiles(
+    Directory directory,
+    List<String> names,
+  ) async {
+    for (final name in names) {
+      final file = File('${directory.path}/$name');
+      if (!await file.exists() || await file.length() == 0) return false;
+    }
+    return true;
   }
 
   static Future<void> _replaceFile(File staged, File destination) async {

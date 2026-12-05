@@ -10,11 +10,15 @@ abstract final class InferenceRuntimeConfiguration {
   static int inferenceThreads = math.max(1, Platform.numberOfProcessors - 1);
   static int contextLength = 4096;
   static int gpuLayers = 0;
+  static int warmTranslationBudgetBytes = 0;
 
   static void configure(DeviceResourceSnapshot resources) {
     inferenceThreads = resources.inferenceThreads;
     contextLength = resources.contextLength;
     gpuLayers = resources.allowGpuOffload ? 99 : 0;
+    warmTranslationBudgetBytes = resources.mode == PerformanceMode.batterySaver
+        ? 0
+        : resources.recommendedMemoryBudgetBytes;
     InferenceRuntime.configure(resources);
   }
 }

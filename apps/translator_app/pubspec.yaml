@@ -1,7 +1,7 @@
 name: lingora_ai
 description: On-device multilingual translation.
 publish_to: none
-version: 0.1.3+4
+version: 0.1.4+5
 environment:
   sdk: '>=3.11.5 <4.0.0'
 dependencies:

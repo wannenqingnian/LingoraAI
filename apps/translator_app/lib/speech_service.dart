@@ -19,6 +19,18 @@ abstract interface class SpeechService {
   Future<void> stopSpeaking();
 }
 
+final class SpeechPlaybackException implements Exception {
+  const SpeechPlaybackException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+String speechPlaybackError(Object error) =>
+    error is SpeechPlaybackException ? error.message : '朗读失败，请重试。';
+
 final class AndroidSpeechService implements SpeechService {
   const AndroidSpeechService();
 
@@ -38,36 +50,55 @@ final class AndroidSpeechService implements SpeechService {
     double volume = 1,
     String? voice,
   }) async {
-    final localCandidates = Platform.isAndroid
-        ? await (await SpeechResources.load()).installedTtsForLanguage(
-            language,
-            voice: voice,
-          )
-        : const <InstalledTts>[];
+    final resources = Platform.isAndroid ? await SpeechResources.load() : null;
+    final localCandidates =
+        await resources?.installedTtsForLanguage(language, voice: voice) ??
+        const <InstalledTts>[];
     final local = localCandidates.isEmpty ? null : localCandidates.first;
+    final canDownload =
+        resources?.resources.any(
+          (resource) =>
+              resource.type == SpeechResourceType.tts &&
+              resource.downloadUrl != null &&
+              resource.languages.contains(language),
+        ) ??
+        false;
+    const downloadHint = '请在「AI 模型与资源」下载对应语言的离线音色。';
     if (NetworkPolicy.strictOffline && local == null) {
-      throw StateError(
-        '严格离线模式下没有匹配的本地 TTS 资源。'
-        '请先在模型中心下载对应语言的 VITS 音色。',
+      throw SpeechPlaybackException(
+        canDownload ? downloadHint : '当前语言暂无可用的离线音色。',
       );
     }
-    await InferenceRuntime.schedule(
-      InferenceTaskKind.tts,
-      () => _channel.invokeMethod<void>('speak', {
-        'text': text,
-        'language': language,
-        'rate': rate.clamp(0.5, 2.0),
-        'volume': volume.clamp(0.0, 1.0),
-        if (local != null) ...{
-          'ttsModelPath': local.model.path,
-          'ttsTokensPath': local.tokens.path,
-          if (local.lexicon case final lexicon?) 'ttsLexiconPath': lexicon.path,
-          if (local.dataDir case final dataDir?) 'ttsDataDir': dataDir.path,
-          if (local.ruleFsts case final ruleFsts?) 'ttsRuleFsts': ruleFsts,
-          'ttsSpeakerId': local.speakerId,
-        },
-      }),
-    );
+    try {
+      await InferenceRuntime.schedule(
+        InferenceTaskKind.tts,
+        () => _channel.invokeMethod<void>('speak', {
+          'text': text,
+          'language': language,
+          'rate': rate.clamp(0.5, 2.0),
+          'volume': volume.clamp(0.0, 1.0),
+          if (local != null) ...{
+            'ttsModelPath': local.model.path,
+            if (local.tokens case final tokens?) 'ttsTokensPath': tokens.path,
+            if (local.tokens == null) 'ttsSupertonic': true,
+            if (local.lexicon case final lexicon?)
+              'ttsLexiconPath': lexicon.path,
+            if (local.dataDir case final dataDir?) 'ttsDataDir': dataDir.path,
+            if (local.ruleFsts case final ruleFsts?) 'ttsRuleFsts': ruleFsts,
+            'ttsSpeakerId': local.speakerId,
+          },
+        }),
+      );
+    } on PlatformException catch (error) {
+      throw SpeechPlaybackException(switch (error.code) {
+        'tts_engine_unavailable' ||
+        'tts_voice_unavailable' when canDownload => downloadHint,
+        'tts_engine_unavailable' => '请在 Android 系统设置中启用文字转语音引擎。',
+        'tts_voice_unavailable' => '请在 Android 的文字转语音设置中安装对应语言的音色。',
+        _ when local != null => '本地朗读失败，请重试或重新下载音色。',
+        _ => '朗读失败，请重试。',
+      });
+    }
   }
 
   Future<bool> offlineAvailable(String language) async {

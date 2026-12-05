@@ -1,6 +1,6 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
+import 'package:flutter/material.dart' hide Text, Tooltip;
 
 import 'app_theme.dart';
 import 'ui_text.dart';
@@ -480,57 +480,146 @@ class LingoraThemePicker extends StatelessWidget {
   }
 }
 
-class _CustomAccentDialog extends StatelessWidget {
+class _CustomAccentDialog extends StatefulWidget {
   const _CustomAccentDialog({required this.initial});
 
   final AppAccentPalette initial;
 
   @override
+  State<_CustomAccentDialog> createState() => _CustomAccentDialogState();
+}
+
+class _CustomAccentDialogState extends State<_CustomAccentDialog> {
+  late HSVColor _color = HSVColor.fromColor(widget.initial.seed);
+
+  @override
   Widget build(BuildContext context) {
-    final startingHex = initial.seed
-        .toARGB32()
-        .toRadixString(16)
-        .substring(2)
-        .toUpperCase();
-    var accent = AppAccentPalette.tryCustom(startingHex);
     final strings = MaterialLocalizations.of(context);
-    return StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: const Text('自定义颜色'),
-        scrollable: true,
-        content: TextFormField(
-          initialValue: '#$startingHex',
-          textDirection: TextDirection.ltr,
-          keyboardType: TextInputType.visiblePassword,
-          autocorrect: false,
-          enableSuggestions: false,
-          decoration: InputDecoration(
-            labelText: '#RRGGBB',
-            errorText: accent == null ? '请输入六位十六进制颜色' : null,
-            suffixIcon: Icon(
-              Icons.circle,
-              color: accent?.seed ?? Colors.transparent,
+    final hue = _color.withSaturation(1).withValue(1).toColor();
+    return AlertDialog(
+      title: const Text('自定义颜色'),
+      scrollable: true,
+      content: SizedBox(
+        width: 280,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 144,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final height = constraints.maxHeight;
+                  void pick(Offset position) => setState(() {
+                    _color = _color
+                        .withSaturation((position.dx / width).clamp(0, 1))
+                        .withValue(1 - (position.dy / height).clamp(0, 1));
+                  });
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: GestureDetector(
+                      key: const ValueKey('accent-color-plane'),
+                      onPanDown: (details) => pick(details.localPosition),
+                      onPanUpdate: (details) => pick(details.localPosition),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [Colors.white, hue],
+                              ),
+                            ),
+                          ),
+                          const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.transparent, Colors.black],
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            left: (width - 20) * _color.saturation,
+                            top: (height - 20) * (1 - _color.value),
+                            child: Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: _color.toColor(),
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 2,
+                                ),
+                                boxShadow: const [BoxShadow(blurRadius: 2)],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
-          onChanged: (value) =>
-              setState(() => accent = AppAccentPalette.tryCustom(value)),
-          onFieldSubmitted: (_) {
-            if (accent != null) Navigator.of(context).pop(accent);
-          },
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: DecoratedBox(
+                    decoration: const BoxDecoration(
+                      borderRadius: BorderRadius.all(Radius.circular(24)),
+                      gradient: LinearGradient(
+                        colors: [
+                          Color(0xffff0000),
+                          Color(0xffffff00),
+                          Color(0xff00ff00),
+                          Color(0xff00ffff),
+                          Color(0xff0000ff),
+                          Color(0xffff00ff),
+                          Color(0xffff0000),
+                        ],
+                      ),
+                    ),
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          activeTrackColor: Colors.transparent,
+                          inactiveTrackColor: Colors.transparent,
+                          thumbColor: hue,
+                        ),
+                        child: Slider(
+                          value: _color.hue,
+                          max: 360,
+                          onChanged: (value) =>
+                              setState(() => _color = _color.withHue(value)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Icon(Icons.circle, color: _color.toColor()),
+              ],
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(strings.cancelButtonLabel),
-          ),
-          FilledButton(
-            onPressed: accent == null
-                ? null
-                : () => Navigator.of(context).pop(accent),
-            child: Text(strings.okButtonLabel),
-          ),
-        ],
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(strings.cancelButtonLabel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(
+            context,
+          ).pop(AppAccentPalette.custom(_color.toColor())),
+          child: Text(strings.okButtonLabel),
+        ),
+      ],
     );
   }
 }

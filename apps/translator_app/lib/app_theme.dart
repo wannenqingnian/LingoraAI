@@ -77,7 +77,13 @@ final class AppAccentPalette {
   static AppAccentPalette? tryCustom(String value) {
     final hex = _hexPattern.firstMatch(value.trim())?.group(1);
     if (hex == null) return null;
-    final seed = Color(0xff000000 | int.parse(hex, radix: 16));
+    return AppAccentPalette.custom(
+      Color(0xff000000 | int.parse(hex, radix: 16)),
+    );
+  }
+
+  factory AppAccentPalette.custom(Color seed) {
+    final hex = seed.toARGB32().toRadixString(16).padLeft(8, '0').substring(2);
     return AppAccentPalette._(
       '#${hex.toUpperCase()}',
       '自定义颜色',

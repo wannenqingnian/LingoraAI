@@ -107,7 +107,7 @@ class _ConversationPageState extends State<ConversationPage> {
         }
       },
       onError: (error) {
-        if (mounted) setState(() => _status = '系统朗读失败 · $error');
+        if (mounted) setState(() => _status = speechPlaybackError(error));
       },
     );
     unawaited(_loadResources());

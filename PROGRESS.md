@@ -2,6 +2,31 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-05 Android ARM64 推理内核试验
+
+- 用户录像以同一段中文转韩语对比本地模型。以最终原文出现到首段译文出现计，Lingora 两次约 15.5 秒和 36 秒，腾讯 HY 一次约 1.5 秒。录像可确认等待主要发生在首段译文出现之前，无法区分模型加载、旧任务结束和提示词计算各占多少。
+- ARM64 测试包沿用固定的 llama.cpp 版本与 Hy-MT3 权重，包含七个 CPU 后端，按设备指令集选择可用版本。反汇编确认 ARMv8.2 版本包含点积指令，ARMv8.6 版本包含整数矩阵乘法指令，基础版本不含这两类指令。日志记录所选后端、模型加载和提示词计算耗时。APK 包含共享 C++ 运行时并通过 v2 签名与 16 KiB ZIP 对齐检查，模型权重为 0。[指令检查](artifacts/android/arm-cpu-variant-instructions.log) · [APK 校验](artifacts/android/apk-verification-arm-dispatch.json)
+- x86_64 最终实验包在飞行模式下通过真实模型回归。x86 模拟器的 ARM 转译层运行旧 ARM64 安装包和实验包均在启动时崩溃，尚无 ARM64 真机提速数据。保留原验收包，实验版本为 `artifacts/android/lingora-android-arm64-cpu-dispatch.apk`。[x86_64 回归](artifacts/android/arm-dispatch-x64-regression.log)
+
+## 2026-12-05 Android 连续翻译性能
+
+- 内存预算充足时，首页提前加载已安装的 Hy-MT3。连续请求使用同一个空闲会话，只对变化的提示词后缀重新计算，并立即返回已采样的首个片段。文件或推理参数变化会重建会话。应用在空闲 20 秒、进入后台或收到内存压力通知后释放会话。无痕和省电模式禁用复用。
+- 以同一个 Hy-MT3 1.8B Q4_K_M 文件在 Android 14 x86_64 模拟器、CPU 3 线程、2048 上下文和飞行模式下对照测试。七次连续请求的首个译文片段中位数由 2.62 秒降为 1.43 秒，完整译文由 3.65 秒降为 2.72 秒。未预加载时冷启动仍约 6.8 秒。这些是原生推理耗时，ARM64 手机上还需实测。[优化前](artifacts/android/hy-mt3-perf-before.log) · [最终版](artifacts/android/hy-mt3-perf-after-final.log)
+- Flutter 全量执行期间一个下载队列用例中断，单文件重跑全部通过。静态分析仍为 0 错误、4 条既有提示。两个 APK 通过签名及对齐校验，包内模型权重为 0。[全量测试](artifacts/android/flutter-test-hy-mt3-speed.log) · [下载队列重跑](artifacts/android/flutter-test-hy-mt3-speed-retry.log) · [静态分析](artifacts/android/dart-analyze-hy-mt3-speed.log) · [最终 APK 校验](artifacts/android/apk-verification-hy-mt3-speed.json)
+
+## 2026-12-05 Android 离线朗读、取色与历史清空
+
+- 新增可选的 Supertonic 3 INT8 音色包，覆盖韩语、日语等 31 种语言。应用通过 sherpa-onnx 2.0.3 在设备端合成。音色包采用 OpenRAIL-M 许可，128,774,318 字节，归档下载后先校验 SHA-256，再校验所需文件。中文与英文 VITS 音色继续可用。[模型说明与许可](https://huggingface.co/Supertone/supertonic-3) · [INT8 发布](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models)
+- Android 系统语音作为备用。按下朗读时等待系统引擎初始化，并在可下载对应音色时显示下载指引。自定义色改为点选和拖动预览，确认后保存。历史页清空记录和收藏，保留应用偏好。
+- Android 14 x86_64 模拟器开启飞行模式后，用 APK 中的 JNI 库运行实际模型，生成 5.97 秒韩语语音。校验过官方归档的 SHA-256，归档中的七个运行文件与用于合成的文件一致。最终 APK 也从暂存的官方归档完成应用内安装，并在飞行模式下通过首页韩语朗读按钮生成了本地音频。[原生合成日志](artifacts/android/tts-ko-supertonic-jni.log) · [韩语音频](artifacts/android/tts-ko-supertonic-android.wav) · [安装界面](artifacts/android/lingora-tts-installed.xml) · [应用内朗读验证](artifacts/android/lingora-korean-offline-playback.log)
+- 28 个 Flutter 测试文件的 117 个用例通过。静态分析为 0 错误、4 条既有提示。两种架构的 APK 都通过 v2 签名和对齐检查，包内模型权重为 0。[测试](artifacts/android/flutter-test-local-tts-full.log) · [静态分析](artifacts/android/dart-analyze-local-tts.log) · [APK 校验](artifacts/android/apk-verification-local-tts.json)
+
+## 2026-12-05 Android 首次翻译
+
+- 首次实时翻译在输入停顿 350 毫秒且输入法完成组字后触发。后续请求继续采用 650 毫秒防抖。
+- 在内存预算充足的 Android 设备上，开始输入后向系统请求预读已安装的本地模型。纯云端模式和省电模式跳过这一步。实际冷启动到首字的耗时仍待手机实测。
+- 28 个相关用例通过，其中实时翻译用例在批量运行时中断，单独重跑通过。两个 APK 均完成构建和包内容检查。[测试日志](artifacts/android/flutter-test-first-translation.log) · [单独重跑](artifacts/android/flutter-test-first-translation-retry.log) · [APK 校验](artifacts/android/apk-verification-first-translation.json)
+
 ## 2026-12-05 Android 首页与键盘布局
 
 - 首页顶部显示翻译可用状态。实时翻译开关移到「设置 → 翻译模式」，默认开启并保存选择。原文与译文相邻排列，键盘弹出时隐藏底栏并缩短原文输入区。

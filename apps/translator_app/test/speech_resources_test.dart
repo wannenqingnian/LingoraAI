@@ -12,6 +12,88 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'Korean local speech requires a complete Supertonic installation',
+    () async {
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final directory = await Directory.systemTemp.createTemp(
+        'lingora-ko-tts-',
+      );
+      messenger.setMockMethodCallHandler(channel, (_) async => directory.path);
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(channel, null);
+        await directory.delete(recursive: true);
+      });
+      final resources = await SpeechResources.load();
+      final voice = resources.resources.singleWhere(
+        (resource) => resource.id == 'supertonic-3-int8',
+      );
+      const repository = ModelCatalogRepository();
+      final catalog = await repository.loadBundled();
+      final model = catalog.models.singleWhere((model) => model.id == voice.id);
+      final previousCatalog = ModelCatalogPayload(
+        schemaVersion: catalog.schemaVersion,
+        generatedAt: catalog.generatedAt,
+        models: catalog.models.where((item) => item.id != voice.id).toList(),
+        bundles: catalog.bundles,
+      );
+      expect(
+        repository.withBundledVoices(previousCatalog, catalog).models,
+        contains(model),
+      );
+      expect(model.sizeBytes, voice.sizeBytes);
+      expect(model.sha256, voice.sha256);
+      expect(model.downloadUrl.toString(), voice.downloadUrl);
+      expect(model.languages, voice.languages);
+
+      Future<void> installFixture(Iterable<String> names) async {
+        final files = Archive();
+        for (final name in names) {
+          files.addFile(ArchiveFile.string('model/$name', 'fixture'));
+        }
+        final bytes = BZip2Encoder().encodeBytes(
+          TarEncoder().encodeBytes(files),
+        );
+        final archive = await File(
+          '${directory.path}/supertonic.tar.bz2',
+        ).writeAsBytes(bytes);
+        final fixture = SpeechResource(
+          id: voice.id,
+          name: voice.name,
+          type: voice.type,
+          publisher: voice.publisher,
+          engine: voice.engine,
+          license: voice.license,
+          source: voice.source,
+          sizeBytes: bytes.length,
+          languages: voice.languages,
+          verified: false,
+          sha256: sha256.convert(bytes).toString(),
+          ttsFiles: voice.ttsFiles,
+        );
+        await SpeechResources.installDownload(fixture, archive);
+      }
+
+      expect(await resources.installedTtsForLanguage('ko'), isEmpty);
+      await expectLater(
+        installFixture(voice.ttsFiles.skip(1)),
+        throwsFormatException,
+      );
+      await installFixture(voice.ttsFiles);
+      final installed = (await resources.installedTtsForLanguage('ko')).single;
+      expect(installed.resource.id, voice.id);
+      expect(installed.tokens, isNull);
+      expect(await resources.installedTtsForLanguage('zh'), isEmpty);
+      await expectLater(
+        installFixture(voice.ttsFiles.take(voice.ttsFiles.length - 1)),
+        throwsFormatException,
+      );
+      expect(await SpeechResources.isInstalled(voice), isTrue);
+    },
+  );
+
+  test(
     'streaming ASR is an experimental resource with pinned model files',
     () async {
       final resources = await SpeechResources.load();

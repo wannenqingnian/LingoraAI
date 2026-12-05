@@ -81,9 +81,10 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
       final settings = await widget.store.modelUpdateSettings();
       final wifiOnlyDownloads = await widget.store.wifiOnlyDownloads();
       final bundled = await _repository.loadBundled();
-      ModelCatalogPayload catalog = bundled;
       final lastGood = await _repository.loadLastGood();
-      if (lastGood != null) catalog = lastGood.payload;
+      final catalog = lastGood == null
+          ? bundled
+          : _repository.withBundledVoices(lastGood.payload, bundled);
       final catalogRollbackAvailable = await _repository.canRollbackCatalog();
       final catalogUpdates = await _findCatalogUpdates(
         catalog,
@@ -249,15 +250,17 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
       final signed = await _repository.fetchAndStage(
         Uri.parse(settings.catalogUrl),
       );
+      final bundled = await _repository.loadBundled();
+      final catalog = _repository.withBundledVoices(signed.payload, bundled);
       final catalogRollbackAvailable = await _repository.canRollbackCatalog();
       final catalogUpdates = await _findCatalogUpdates(
-        signed.payload,
-        fallbackPrevious: await _repository.loadBundled(),
+        catalog,
+        fallbackPrevious: bundled,
         includeExperimental: settings.includeExperimental,
       );
       if (!mounted) return false;
       setState(() {
-        _catalog = signed.payload;
+        _catalog = catalog;
         _catalogUpdates = catalogUpdates;
         _catalogRollbackAvailable = catalogRollbackAvailable;
         _status = showSuccess ? '目录签名有效，已在本地原子保存。' : '模型目录已在后台更新。';
@@ -494,17 +497,19 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
     });
     try {
       final signed = await _repository.rollbackCatalog();
+      final bundled = await _repository.loadBundled();
+      final catalog = _repository.withBundledVoices(signed.payload, bundled);
       final catalogRollbackAvailable = await _repository.canRollbackCatalog();
       if (!mounted) return;
       setState(() {
-        _catalog = signed.payload;
+        _catalog = catalog;
         _catalogUpdates = const [];
         _catalogRollbackAvailable = catalogRollbackAvailable;
         _status = '模型目录已恢复到保留版本。';
       });
       final catalogUpdates = await _findCatalogUpdates(
-        signed.payload,
-        fallbackPrevious: await _repository.loadBundled(),
+        catalog,
+        fallbackPrevious: bundled,
         includeExperimental: _settings?.includeExperimental ?? false,
       );
       if (mounted) setState(() => _catalogUpdates = catalogUpdates);

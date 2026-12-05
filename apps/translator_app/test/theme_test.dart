@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lingora_ai/app_theme.dart';
+import 'package:lingora_ai/history_page.dart';
 import 'package:lingora_ai/history_store.dart';
 import 'package:lingora_ai/main.dart';
 import 'package:lingora_ai/ui_components.dart';
@@ -13,7 +14,7 @@ void main() {
     sqfliteFfiInit();
   });
 
-  testWidgets('custom accent previews and rejects invalid HEX colors', (
+  testWidgets('custom accent previews a picked color and applies it', (
     tester,
   ) async {
     await tester.pumpWidget(const LingoraApp());
@@ -25,26 +26,44 @@ void main() {
     await tester.pumpAndSettle();
 
     final dialog = find.byType(AlertDialog);
-    final field = find.descendant(of: dialog, matching: find.byType(TextField));
+    expect(
+      find.descendant(of: dialog, matching: find.byType(TextField)),
+      findsNothing,
+    );
     final apply = find.descendant(
       of: dialog,
       matching: find.byType(FilledButton),
     );
-    await tester.enterText(field, '#123');
-    await tester.pump();
-    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
-    await tester.enterText(field, '8b3fe0');
-    await tester.pump();
+    final plane = find.byKey(const ValueKey('accent-color-plane'));
     final preview = find.descendant(
       of: dialog,
       matching: find.byIcon(Icons.circle),
     );
-    expect(tester.widget<Icon>(preview).color, const Color(0xff8b3fe0));
+    final initial = tester.widget<Icon>(preview).color;
+    await tester.tapAt(tester.getTopRight(plane) + const Offset(-20, 25));
+    await tester.pump();
+    expect(tester.widget<Icon>(preview).color, isNot(initial));
+    await tester.tapAt(tester.getCenter(find.byType(Slider)));
+    await tester.pump();
+    final picked = tester.widget<Icon>(preview).color!;
 
-    await tester.tap(apply);
+    await tester.tap(
+      find.descendant(of: dialog, matching: find.byType(TextButton)),
+    );
     await tester.pumpAndSettle();
     final context = tester.element(find.byType(LingoraThemePicker));
-    expect(LingoraThemeTokens.of(context).accent.storageValue, '#8B3FE0');
+    expect(LingoraThemeTokens.of(context).accent.seed, initial);
+
+    await tester.tap(custom);
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getTopRight(plane) + const Offset(-20, 25));
+    await tester.tapAt(tester.getCenter(find.byType(Slider)));
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(
+      LingoraThemeTokens.of(context).accent.storageValue,
+      AppAccentPalette.custom(picked).storageValue,
+    );
   });
 
   setUp(() {
@@ -112,6 +131,63 @@ void main() {
       expect(await store.themeSettings(), custom);
     },
   );
+
+  testWidgets('clearing history from its menu preserves personal settings', (
+    tester,
+  ) async {
+    final store = (await tester.runAsync(() async {
+      final store = await HistoryStore.open(
+        factory: databaseFactoryFfiNoIsolate,
+        path: inMemoryDatabasePath,
+      );
+      await store.setThemeSettings((
+        style: AppThemeStyle.material3,
+        mode: ThemeMode.dark,
+        accent: AppAccentPalette.ocean,
+        glassBlurEnabled: true,
+      ));
+      await store.setInterfaceLanguage('ko');
+      await store.setTranslationLanguages('zh', 'ko');
+      await store.setRecordingEnabled(true);
+      final entry = await store.record(
+        source: '你好',
+        target: '안녕하세요',
+        sourceLanguage: 'zh',
+        targetLanguage: 'ko',
+        incognito: false,
+      );
+      await store.setFavorite(entry!, true);
+      return store;
+    }))!;
+    addTearDown(store.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HistoryPage(
+          store: store,
+          languages: const {'zh': '简体中文', 'ko': '韩语'},
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('备份与数据管理'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除全部个人数据'), findsNothing);
+    await tester.tap(find.text('清空翻译历史'));
+    await tester.pumpAndSettle();
+    expect(find.text('这会删除全部翻译记录，包括收藏。'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await store.find();
+    });
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      expect(await store.find(), isEmpty);
+      expect((await store.themeSettings()).accent, AppAccentPalette.ocean);
+      expect((await store.themeSettings()).glassBlurEnabled, isTrue);
+      expect(await store.interfaceLanguage(), 'ko');
+      expect(await store.translationLanguages(), (source: 'zh', target: 'ko'));
+      expect(await store.recordingEnabled(), isTrue);
+    });
+  });
 
   test('upgrades version 14 databases with live blur disabled', () async {
     final directory = await Directory.systemTemp.createTemp(

@@ -122,8 +122,10 @@ class TranslatorPage extends StatefulWidget {
   State<TranslatorPage> createState() => _TranslatorPageState();
 }
 
-class _TranslatorPageState extends State<TranslatorPage> {
+class _TranslatorPageState extends State<TranslatorPage>
+    with WidgetsBindingObserver {
   static const _storage = MethodChannel('app.lingora/model_storage');
+  static const _firstTranslationDebounce = Duration(milliseconds: 350);
   static const _translationDebounce = Duration(milliseconds: 650);
   final _input = TextEditingController();
   final _engine = const LocalEngine();
@@ -132,11 +134,14 @@ class _TranslatorPageState extends State<TranslatorPage> {
   final _recorder = const AndroidAudioRecorder();
   TranslationModel? _model;
   File? _modelFile;
+  String? _prefetchedModelPath;
+  DeviceResourceSnapshot? _deviceResources;
   StreamSubscription<String>? _translation;
   Completer<void>? _translationCancellation;
   Timer? _automaticTranslationTimer;
   TextEditingValue _lastInput = TextEditingValue.empty;
   bool? _automaticTranslation;
+  var _hasStartedTranslation = false;
   String _result = '';
   String? _message;
   var _source = defaultTranslationLanguages.source;
@@ -555,6 +560,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (Platform.isAndroid) {
       NetworkPolicy.readWifiOnlyDownloads = () async =>
           (await _openHistory()).wifiOnlyDownloads();
@@ -570,7 +576,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
         }
       },
       onError: (error) {
-        if (mounted) setState(() => _message = '朗读失败 · $error');
+        if (mounted) setState(() => _message = speechPlaybackError(error));
       },
     );
     _input.addListener(_onInputChanged);
@@ -627,17 +633,46 @@ class _TranslatorPageState extends State<TranslatorPage> {
     final input = _input.value;
     if (_automaticTranslation != true ||
         !_canTranslate ||
-        input.text.trim().isEmpty ||
-        (input.isComposingRangeValid && !input.composing.isCollapsed)) {
+        input.text.trim().isEmpty) {
       return;
     }
-    _automaticTranslationTimer = Timer(_translationDebounce, () {
+    _prefetchLocalModel();
+    if (input.isComposingRangeValid && !input.composing.isCollapsed) return;
+    final debounce = _hasStartedTranslation
+        ? _translationDebounce
+        : _firstTranslationDebounce;
+    _automaticTranslationTimer = Timer(debounce, () {
       if (mounted &&
           ModalRoute.of(context)?.isCurrent == true &&
           !_openingSettings) {
         unawaited(_translate());
       }
     });
+  }
+
+  void _prefetchLocalModel() {
+    final file = _modelFile;
+    final model = _model;
+    final resources = _deviceResources;
+    if (!Platform.isAndroid ||
+        _busy ||
+        _openingSettings ||
+        _automaticTranslation != true ||
+        _incognito ||
+        _translationModeSettings.mode == TranslationMode.cloud ||
+        !_installed ||
+        file == null ||
+        model == null ||
+        resources == null ||
+        resources.mode == PerformanceMode.batterySaver ||
+        resources.recommendedMemoryBudgetBytes <
+            (model.sizeBytes * 1.5).round() ||
+        _prefetchedModelPath == file.path ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _prefetchedModelPath = file.path;
+    unawaited(LocalEngine.prefetchModel(file.path, model.sizeBytes));
   }
 
   Future<void> _loadPreferences({bool loadLanguages = false}) async {
@@ -684,9 +719,12 @@ class _TranslatorPageState extends State<TranslatorPage> {
           (candidate) => candidate.name == performanceMode,
           orElse: () => PerformanceMode.automatic,
         );
-        InferenceRuntimeConfiguration.configure(
-          DeviceResourceSnapshot.adapt(device, mode),
-        );
+        final resources = DeviceResourceSnapshot.adapt(device, mode);
+        InferenceRuntimeConfiguration.configure(resources);
+        if (mounted) {
+          _deviceResources = resources;
+          _prefetchLocalModel();
+        }
       } on Object {
         // Defaults keep translation available when a platform channel is absent.
       }
@@ -723,6 +761,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
           _installed = installed;
         });
         if (installed && _result.isEmpty && !_busy && !_openingSettings) {
+          _prefetchLocalModel();
           _scheduleAutomaticTranslation();
         }
       }
@@ -843,6 +882,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
     if (_busy || !_canTranslate || text.trim().isEmpty) {
       return;
     }
+    _hasStartedTranslation = true;
     setState(() {
       _result = '';
       _resultLanguage = _target;
@@ -945,6 +985,7 @@ class _TranslatorPageState extends State<TranslatorPage> {
               ),
               onSegment: count > 1 ? showSegment : null,
               cancelSignal: cancellation.future,
+              allowReuse: !_incognito,
             )
             .decodeText();
       }
@@ -1081,7 +1122,22 @@ class _TranslatorPageState extends State<TranslatorPage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive) return;
+    final foreground = state == AppLifecycleState.resumed;
+    LocalEngine.setForeground(foreground);
+    if (!foreground) {
+      _prefetchedModelPath = null;
+    }
+  }
+
+  @override
+  void didHaveMemoryPressure() => LocalEngine.releaseWarmModel();
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    LocalEngine.releaseWarmModel();
     _automaticTranslationTimer?.cancel();
     unawaited(_cancelTranslation());
     unawaited(_playback.stop());
@@ -1193,7 +1249,10 @@ class _TranslatorPageState extends State<TranslatorPage> {
               isSelected: _incognito,
               onPressed: _busy
                   ? null
-                  : () => setState(() => _incognito = !_incognito),
+                  : () {
+                      setState(() => _incognito = !_incognito);
+                      if (_incognito) LocalEngine.releaseWarmModel();
+                    },
               icon: const Icon(Icons.visibility_outlined),
               selectedIcon: Icon(Icons.visibility_off, color: colors.primary),
             ),

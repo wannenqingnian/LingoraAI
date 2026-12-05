@@ -33,6 +33,11 @@ android {
     }
 
     defaultConfig {
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=c++_shared"
+            }
+        }
         if (!splitPerAbi) {
             ndk {
                 abiFilters.addAll(requestedAbis)

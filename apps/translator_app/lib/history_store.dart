@@ -719,6 +719,10 @@ class HistoryStore {
     await batch.commit(noResult: true);
   }
 
+  Future<void> clearHistory() async {
+    await _db.delete(_table);
+  }
+
   Future<MaintenanceSettings> maintenanceSettings() async {
     final rows = await _db.query(
       'app_settings',

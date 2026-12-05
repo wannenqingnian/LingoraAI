@@ -17,6 +17,26 @@ final class ModelCatalogRepository {
     requireVerified: true,
   );
 
+  ModelCatalogPayload withBundledVoices(
+    ModelCatalogPayload catalog,
+    ModelCatalogPayload bundled,
+  ) {
+    final ids = catalog.models.map((model) => model.id).toSet();
+    final missingVoices = bundled.models.where(
+      (model) =>
+          model.kind == ModelKind.tts &&
+          model.runtime == 'sherpa-onnx' &&
+          !ids.contains(model.id),
+    );
+    if (missingVoices.isEmpty) return catalog;
+    return ModelCatalogPayload(
+      schemaVersion: catalog.schemaVersion,
+      generatedAt: catalog.generatedAt,
+      models: List.unmodifiable([...catalog.models, ...missingVoices]),
+      bundles: catalog.bundles,
+    );
+  }
+
   Future<String> trustedPublicKey() async {
     final data =
         jsonDecode(

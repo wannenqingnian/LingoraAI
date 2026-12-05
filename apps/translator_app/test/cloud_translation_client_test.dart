@@ -313,7 +313,7 @@ void main() {
         );
         expect(liveSwitch, findsNothing);
         await tester.enterText(input, 'dr');
-        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 200));
         await tester.enterText(input, 'draft');
         final editor = find.descendant(
           of: input,
@@ -321,7 +321,7 @@ void main() {
         );
         final editorState = tester.state<EditableTextState>(editor);
         final editorTop = tester.getTopLeft(editor).dy;
-        await tester.pump(const Duration(milliseconds: 649));
+        await tester.pump(const Duration(milliseconds: 349));
         expect(sent, isEmpty);
         await tester.pump(const Duration(milliseconds: 1));
         await tester.pump();
@@ -347,7 +347,9 @@ void main() {
         tester.testTextInput.updateEditingValue(
           controller.value.copyWith(composing: TextRange.empty),
         );
-        await tester.pump(const Duration(milliseconds: 650));
+        await tester.pump(const Duration(milliseconds: 649));
+        expect(sent, ['draft']);
+        await tester.pump(const Duration(milliseconds: 1));
         await tester.pump();
         expect(sent, ['draft', 'final']);
         expect(tester.widget<EditableText>(editor).focusNode.hasFocus, isTrue);
