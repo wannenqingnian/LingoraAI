@@ -7,8 +7,11 @@ import 'package:flutter/services.dart';
 enum PerformanceMode { automatic, batterySaver, fast, balanced, highAccuracy }
 
 abstract final class InferenceRuntimeConfiguration {
-  static int inferenceThreads = math.max(1, Platform.numberOfProcessors - 1);
-  static int contextLength = 4096;
+  static int inferenceThreads = math.min(
+    4,
+    math.max(1, Platform.numberOfProcessors - 1),
+  );
+  static int contextLength = 2048;
   static int gpuLayers = 0;
   static int warmTranslationBudgetBytes = 0;
 
@@ -27,6 +30,7 @@ class DeviceProfile {
   const DeviceProfile({
     required this.architecture,
     required this.cpuCores,
+    this.performanceCores = 0,
     required this.hasGpu,
     required this.hasNpu,
     required this.totalMemoryBytes,
@@ -41,6 +45,7 @@ class DeviceProfile {
 
   final String architecture;
   final int cpuCores;
+  final int performanceCores;
   final bool hasGpu;
   final bool hasNpu;
   final int totalMemoryBytes;
@@ -55,6 +60,7 @@ class DeviceProfile {
   factory DeviceProfile.fromJson(Map<String, dynamic> json) => DeviceProfile(
     architecture: json['architecture'] as String,
     cpuCores: json['cpuCores'] as int,
+    performanceCores: (json['performanceCores'] as int?) ?? 0,
     hasGpu: json['hasGpu'] as bool,
     hasNpu: json['hasNpu'] as bool,
     totalMemoryBytes: json['totalMemoryBytes'] as int,
@@ -109,29 +115,32 @@ class DeviceResourceSnapshot {
     final lowBattery = device.batteryPercent <= 15 && !device.charging;
     final constrained = thermalHot || lowBattery;
     final usableCores = math.max(1, device.cpuCores - 1);
+    final perfCores = device.performanceCores > 0
+        ? math.min(device.performanceCores, device.cpuCores)
+        : math.min(4, usableCores);
     final threads = constrained || mode == PerformanceMode.batterySaver
-        ? math.max(1, device.cpuCores ~/ 2)
+        ? math.max(1, math.min(2, perfCores))
         : mode == PerformanceMode.fast
-        ? usableCores
-        : math.max(2, usableCores - 1);
+        ? (device.performanceCores > 0
+              ? math.min(perfCores, 6)
+              : math.min(4, usableCores))
+        : math.min(device.cpuCores, math.max(2, math.min(perfCores, 4)));
     final memoryGiB = device.totalMemoryBytes / (1024 * 1024 * 1024);
     final memoryReserve = math.max(
-      384 * 1024 * 1024,
-      (device.totalMemoryBytes * 0.2).round(),
+      256 * 1024 * 1024,
+      (device.totalMemoryBytes * 0.12).round(),
     );
     final memoryBudget = math.max(
       256 * 1024 * 1024,
       device.availableMemoryBytes - memoryReserve,
     );
-    final contextLength = requested == PerformanceMode.automatic
-        ? (memoryGiB >= 8 ? 4096 : 2048)
-        : switch (mode) {
-            PerformanceMode.batterySaver => 1024,
-            PerformanceMode.fast => 2048,
-            PerformanceMode.balanced => 3072,
-            PerformanceMode.highAccuracy => 4096,
-            PerformanceMode.automatic => 2048,
-          };
+    final contextLength = switch (mode) {
+      PerformanceMode.batterySaver => 1024,
+      PerformanceMode.fast => 2048,
+      PerformanceMode.balanced => 2048,
+      PerformanceMode.highAccuracy => 2048,
+      PerformanceMode.automatic => 2048,
+    };
     final double fps = constrained || mode == PerformanceMode.batterySaver
         ? 1.5
         : mode == PerformanceMode.fast

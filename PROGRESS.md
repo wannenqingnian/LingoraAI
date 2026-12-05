@@ -2,6 +2,14 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-05 Android 本地推理常驻保活与可中断 Prefill（v0.1.5）
+
+- 常驻推理与可中断 prefill：本地推理改由单一常驻 Worker Isolate 处理；原生层接入 `llama_context_params.abort_callback`（`lingora_cancel_request` / `lingora_begin_request`），新请求或输入变化时直接中止旧请求未完成的 `llama_decode`。
+- 热保活与前缀预热：基于工作集内存预算避免静默关闭会话复用，空闲保活从 20 秒延长到 5 分钟（仅在长时间不用或系统内存压力通知时释放），`warm()` 期间通过 `lingora_warm_prompt` 预先计算通用提示词前缀 KV cache。
+- 线程、大核与上下文调优：默认 `n_ctx` 设为 2048；Android 侧读取 sysfs `cpuinfo_max_freq` 识别性能大核数并作为默认线程上限（原生层结合 `ggml_threadpool` 大核 `cpumask` 与 park 参数），补充 `LingoraEngine` 原生阶段耗时日志。
+- 后端评估结论：检查 `Hy-MT3-1.8B-Q4_K_M.gguf`（45.0% `Q4_K`、36.3% `Q6_K`、18.7% `Q8_0`）与当前 `llama.cpp` / Android NDK 28.2 环境后，因 KleidiAI 在非 SME2 ARM64 NEON 上仅加速 `Q8_0`（无 `Q6_K`/`Q4_K` 内核）且 NDK 缺少 `SPIRV-Headers`、主机 C++ 编译器与 `CL/cl.h`，`v0.1.5` 暂不强行启用 KleidiAI / Vulkan / OpenCL。
+- `0.1.5+6` 校验与待测项：`flutter analyze --no-fatal-infos` 0 错误 0 警告（保留 4 条既有提示）；28 个 Flutter 测试文件共 119 条用例通过（全量批跑时 `model_downloader_test.dart` 下载队列异步用例未完成，单独重跑整份文件 8/8 连续两次通过）；x86_64 与 ARM64 发布包通过 v2 签名、`zipalign` 4 字节对齐和 0 模型权重检查（仅含 `AssetManifest.bin` 与 `DebugProbesKt.bin`）。ARM64 真机大核 `LingoraEngine` 日志、真实手机端加速幅度与交互中断场景仍待真机验证。
+
 ## 2026-12-05 Android ARM64 推理内核试验
 
 - 用户录像以同一段中文转韩语对比本地模型。以最终原文出现到首段译文出现计，Lingora 两次约 15.5 秒和 36 秒，腾讯 HY 一次约 1.5 秒。录像可确认等待主要发生在首段译文出现之前，无法区分模型加载、旧任务结束和提示词计算各占多少。

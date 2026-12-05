@@ -29,7 +29,7 @@ Android 构建支持 ARM64 和 x86_64。如需专门构建模拟器 APK，可在
 
 「设置 → 翻译模式」里的实时翻译默认开启。输入停顿并完成组字后，应用按当前翻译模式处理。键盘弹出时首页隐藏底栏并缩短原文输入区，译文紧接在原文下方。
 
-Android 在可用内存充足时会提前打开本地翻译模型，并在连续翻译时复用会话和相同的提示词前缀。空闲 20 秒、进入后台或收到内存压力通知时释放会话。省电和无痕模式禁用复用。
+Android 在可用内存充足时会通过单一常驻推理 Isolate 提前打开本地翻译模型，并在连续翻译时复用会话和提示词前缀 KV cache；新请求到达时可立即中止旧请求未完成的 prefill。空闲 5 分钟或收到系统内存压力通知时释放会话。省电和无痕模式禁用复用。
 
 文字翻译可在「设置 → 翻译模式」选择云端或智能切换，并配置 Google Cloud Translation、微软 Azure Translator（Bing）、百度翻译、DeepL API Free / Pro 或自定义 HTTPS 服务。所选渠道会保存，访问密钥仅在当前会话使用。严格离线模式会阻止在线请求。
 
@@ -41,8 +41,8 @@ Android 应用可在设备上合成朗读。中文使用 AISHELL-3，英文可�
 
 | 架构 | 文件 | 大小 | SHA-256 |
 | --- | --- | --- | --- |
-| x86_64 | `artifacts/android/lingora-android-x64-release-final.apk` | 70,134,535 字节 | `596A0F72B84A2002276FE3699134EEE9320BAB77246B972D88CCECED5EDFA87F` |
-| ARM64 | `artifacts/android/lingora-android-arm64-release-final.apk` | 69,788,772 字节 | `22D15551C10C5B27415895D97C09128126FE248B2647356C2FB3B5D0123AAF9E` |
+| x86_64 | `artifacts/android/lingora-android-x64-release-final.apk` | 70,150,919 字节 | `12D193501AEC1075805163EF3D483AE0A4EBCE8C046D4D1149A74DAA9A215250` |
+| ARM64 | `artifacts/android/lingora-android-arm64-release-final.apk` | 69,788,772 字节 | `267D3940871A9E06E2C2A9C5F37F300C1352C99C72C03D85A06514746741CD78` |
 
 两个验收包均为 AOT 构建，使用 Android Debug 证书签名，通过 APK v2 签名和 `zipalign -c -p 4` 检查。模型权重由用户按需下载或导入。
 

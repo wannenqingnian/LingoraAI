@@ -135,6 +135,7 @@ class _TranslatorPageState extends State<TranslatorPage>
   TranslationModel? _model;
   File? _modelFile;
   String? _prefetchedModelPath;
+  String? _prefetchedPromptKey;
   DeviceResourceSnapshot? _deviceResources;
   StreamSubscription<String>? _translation;
   Completer<void>? _translationCancellation;
@@ -262,6 +263,7 @@ class _TranslatorPageState extends State<TranslatorPage>
       _source = source;
       _target = target;
     });
+    _prefetchLocalModel();
     _scheduleAutomaticTranslation();
     if (_incognito) return;
     try {
@@ -650,14 +652,13 @@ class _TranslatorPageState extends State<TranslatorPage>
     });
   }
 
-  void _prefetchLocalModel() {
+  void _prefetchLocalModel({bool force = false}) {
     final file = _modelFile;
     final model = _model;
     final resources = _deviceResources;
     if (!Platform.isAndroid ||
         _busy ||
         _openingSettings ||
-        _automaticTranslation != true ||
         _incognito ||
         _translationModeSettings.mode == TranslationMode.cloud ||
         !_installed ||
@@ -665,14 +666,32 @@ class _TranslatorPageState extends State<TranslatorPage>
         model == null ||
         resources == null ||
         resources.mode == PerformanceMode.batterySaver ||
-        resources.recommendedMemoryBudgetBytes <
-            (model.sizeBytes * 1.5).round() ||
-        _prefetchedModelPath == file.path ||
+        InferenceRuntimeConfiguration.warmTranslationBudgetBytes <= 0 ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
+    final promptKey =
+        '${file.path}|$_source|$_target|${_preferences.encode()}';
+    if (!force &&
+        LocalEngine.hasWarmModel &&
+        _prefetchedModelPath == file.path &&
+        _prefetchedPromptKey == promptKey) {
+      return;
+    }
     _prefetchedModelPath = file.path;
-    unawaited(LocalEngine.prefetchModel(file.path, model.sizeBytes));
+    _prefetchedPromptKey = promptKey;
+    final warmPrefix = model.promptPrefix(
+      _target,
+      source: _source,
+      preferences: _preferences,
+    );
+    unawaited(
+      LocalEngine.prefetchModel(
+        file.path,
+        model.sizeBytes,
+        warmPrefix: warmPrefix,
+      ),
+    );
   }
 
   Future<void> _loadPreferences({bool loadLanguages = false}) async {
@@ -1126,13 +1145,17 @@ class _TranslatorPageState extends State<TranslatorPage>
     if (state == AppLifecycleState.inactive) return;
     final foreground = state == AppLifecycleState.resumed;
     LocalEngine.setForeground(foreground);
-    if (!foreground) {
-      _prefetchedModelPath = null;
+    if (foreground) {
+      _prefetchLocalModel();
     }
   }
 
   @override
-  void didHaveMemoryPressure() => LocalEngine.releaseWarmModel();
+  void didHaveMemoryPressure() {
+    _prefetchedModelPath = null;
+    _prefetchedPromptKey = null;
+    LocalEngine.releaseWarmModel();
+  }
 
   @override
   void dispose() {

@@ -25,9 +25,34 @@ void main() {
       PerformanceMode.automatic,
     );
     expect(resources.mode, PerformanceMode.balanced);
-    expect(resources.inferenceThreads, greaterThanOrEqualTo(2));
-    expect(resources.contextLength, 4096);
+    expect(resources.inferenceThreads, inInclusiveRange(2, 4));
+    expect(resources.contextLength, 2048);
     expect(resources.modelCacheLimit, 2);
+  });
+
+  test('big.LITTLE profile caps default threads to performance cores', () {
+    const bigLittle = DeviceProfile(
+      architecture: 'arm64-v8a',
+      cpuCores: 8,
+      performanceCores: 3,
+      hasGpu: true,
+      hasNpu: false,
+      totalMemoryBytes: 8 * 1024 * 1024 * 1024,
+      availableMemoryBytes: 3 * 1024 * 1024 * 1024,
+      availableStorageBytes: 20 * 1024 * 1024 * 1024,
+      batteryPercent: 90,
+      charging: false,
+      thermalStatus: 'nominal',
+      osVersion: 'Android 15',
+      inferenceBackends: {'cpu', 'llama.cpp'},
+    );
+    final resources = DeviceResourceSnapshot.adapt(
+      bigLittle,
+      PerformanceMode.automatic,
+    );
+    expect(resources.inferenceThreads, 3);
+    expect(resources.contextLength, 2048);
+    expect(resources.recommendedMemoryBudgetBytes, greaterThan(1024 * 1024 * 1024));
   });
 
   test('low battery forces serial battery-saver inference', () {

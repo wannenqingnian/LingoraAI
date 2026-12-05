@@ -379,6 +379,7 @@ class MainActivity : FlutterActivity() {
         return hashMapOf(
             "architecture" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
             "cpuCores" to Runtime.getRuntime().availableProcessors(),
+            "performanceCores" to detectPerformanceCoreCount(),
             "hasGpu" to (glVersion.isNotEmpty() && glVersion != "0.0"),
             "hasNpu" to false,
             "totalMemoryBytes" to memory.totalMem,
@@ -396,6 +397,36 @@ class MainActivity : FlutterActivity() {
                 "sherpa-onnx",
             ),
         )
+    }
+
+    private fun readSysfsLong(path: String, fallback: Long = -1L): Long {
+        return try {
+            File(path).readText().trim().toLongOrNull() ?: fallback
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
+    private fun detectPerformanceCoreCount(): Int {
+        val coreFreqs = mutableListOf<Long>()
+        var minFreq = Long.MAX_VALUE
+        var maxFreq = -1L
+        val cpuCount = Runtime.getRuntime().availableProcessors().coerceIn(1, 64)
+        for (cpu in 0 until cpuCount) {
+            val base = "/sys/devices/system/cpu/cpu$cpu"
+            val online = readSysfsLong("$base/online", if (cpu == 0) 1L else -1L)
+            if (online == 0L) continue
+            val freq = readSysfsLong("$base/cpufreq/cpuinfo_max_freq", -1L)
+            if (freq <= 0L) continue
+            coreFreqs.add(freq)
+            if (freq < minFreq) minFreq = freq
+            if (freq > maxFreq) maxFreq = freq
+        }
+        if (coreFreqs.isEmpty() || maxFreq <= minFreq) return 0
+        return coreFreqs.count { freq ->
+            (freq * 100L >= maxFreq * 75L) ||
+                (freq > minFreq && freq * 100L >= minFreq * 115L)
+        }
     }
 
     private fun requestMicrophone(result: MethodChannel.Result) {

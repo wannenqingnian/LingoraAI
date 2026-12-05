@@ -25,6 +25,22 @@ final class TranslationModel {
     }
   }
 
+  String promptPrefix(
+    String target, {
+    String source = 'auto',
+    List<GlossaryTerm> glossary = const [],
+    List<String> memories = const [],
+    TranslationPreferences preferences = const TranslationPreferences(),
+  }) => _buildPrompt(
+    target,
+    '',
+    source: source,
+    glossary: glossary,
+    memories: memories,
+    preferences: preferences,
+    prefixOnly: true,
+  );
+
   String prompt(
     String target,
     String text, {
@@ -32,19 +48,40 @@ final class TranslationModel {
     List<GlossaryTerm> glossary = const [],
     List<String> memories = const [],
     TranslationPreferences preferences = const TranslationPreferences(),
+  }) => _buildPrompt(
+    target,
+    text,
+    source: source,
+    glossary: glossary,
+    memories: memories,
+    preferences: preferences,
+    prefixOnly: false,
+  );
+
+  String _buildPrompt(
+    String target,
+    String text, {
+    required String source,
+    required List<GlossaryTerm> glossary,
+    required List<String> memories,
+    required TranslationPreferences preferences,
+    required bool prefixOnly,
   }) {
     validateInput(text);
     final chat = _data['chat'] as Map<String, dynamic>;
     final terminology = _data['terminologyTemplate'] as String?;
     final memoryTemplate = _data['memoryTemplate'] as String?;
     final styleTemplate = _data['styleTemplate'] as String?;
-    final template = memories.isNotEmpty && memoryTemplate != null
+    final rawTemplate = memories.isNotEmpty && memoryTemplate != null
         ? memoryTemplate
         : preferences.isDefault
         ? glossary.isEmpty || terminology == null
               ? _data['template'] as String
               : terminology
         : styleTemplate ?? terminology ?? _data['template'] as String;
+    final template = prefixOnly
+        ? rawTemplate.split('{text}').first
+        : rawTemplate;
     final glossaryText = glossary
         .map((term) {
           final valid = parseGlossaryTerm(glossaryFields(term));
@@ -70,6 +107,7 @@ final class TranslationModel {
             '{source}',
             languages[source]!,
           );
+    if (prefixOnly) return '${chat['prefix']}$sourceHint$instruction';
     return '${chat['prefix']}$sourceHint$instruction${chat['suffix']}';
   }
 

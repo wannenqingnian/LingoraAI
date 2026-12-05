@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:ffi/ffi.dart';
 
@@ -22,10 +23,27 @@ typedef _InferenceConfig = ({
 
 final class LocalEngine implements TranslationEngine {
   const LocalEngine();
+  static const _idleKeepAlive = Duration(minutes: 5);
+  static const _minWarmMemoryBytes = 384 * 1024 * 1024;
+  static const _maxMmapWorkingReserveBytes = 640 * 1024 * 1024;
   static final _gate = _SerialInferenceGate();
   static Timer? _idleTimer;
   static var _warmRevision = 0;
-  static var _foreground = true;
+  static var _nextRequestId = 0;
+  static int? _activeWarmRequestId;
+  static var _hasWarmSession = false;
+  static void Function(int)? _nativeCancelFn;
+  static var _nativeCancelResolved = false;
+
+  static int _workingMemoryBytes(int modelBytes) {
+    if (modelBytes <= 0) return 0;
+    // File-backed mmap shares clean weight pages with the OS page cache; only
+    // KV buffers, compute graphs, and hot pages require committed RAM headroom.
+    return math.min(
+      _maxMmapWorkingReserveBytes,
+      math.max(_minWarmMemoryBytes, (modelBytes * 0.45).round()),
+    );
+  }
 
   static _InferenceConfig _config(
     int reservedBytes, {
@@ -37,31 +55,52 @@ final class LocalEngine implements TranslationEngine {
     reuse:
         allowReuse &&
         Platform.isAndroid &&
-        _foreground &&
+        InferenceRuntimeConfiguration.warmTranslationBudgetBytes > 0 &&
         reservedBytes > 0 &&
-        reservedBytes <=
-            InferenceRuntimeConfiguration.warmTranslationBudgetBytes,
+        (reservedBytes <=
+                InferenceRuntimeConfiguration.warmTranslationBudgetBytes ||
+            InferenceRuntimeConfiguration.warmTranslationBudgetBytes >=
+                _minWarmMemoryBytes),
   );
 
+  static bool get hasWarmModel => _hasWarmSession;
+
   static void setForeground(bool foreground) {
-    _foreground = foreground;
-    if (!foreground) releaseWarmModel();
+    // Keep the reusable session warm across brief app switches; idle timer and
+    // OS memory pressure handle unloading.
+  }
+
+  static void _abortRequest(int requestId) {
+    if (requestId <= 0) return;
+    if (!_nativeCancelResolved) {
+      _nativeCancelResolved = true;
+      try {
+        final library = DynamicLibrary.open(_defaultLibraryName());
+        if (library.providesSymbol('lingora_cancel_request')) {
+          _nativeCancelFn = library
+              .lookupFunction<Void Function(Uint64), void Function(int)>(
+                'lingora_cancel_request',
+              );
+        }
+      } on Object {
+        // Test hosts without native libraries fall back to Dart-side control.
+      }
+    }
+    _nativeCancelFn?.call(requestId);
   }
 
   static void releaseWarmModel() {
     if (!Platform.isAndroid) return;
     _idleTimer?.cancel();
+    _idleTimer = null;
     _warmRevision++;
-    unawaited(Isolate.run(_dropIdleSession).catchError((Object _) {}));
-  }
-
-  static void _dropIdleSession() {
-    final library = DynamicLibrary.open('liblingora_ai.so');
-    if (library.providesSymbol('lingora_drop_idle_translation')) {
-      library.lookupFunction<Void Function(), void Function()>(
-        'lingora_drop_idle_translation',
-      )();
+    _hasWarmSession = false;
+    final warmId = _activeWarmRequestId;
+    if (warmId != null) {
+      _activeWarmRequestId = null;
+      _abortRequest(warmId);
     }
+    unawaited(_PersistentWorker.dropIdle().catchError((Object _) {}));
   }
 
   static void _expireIdleModel(int revision) {
@@ -70,27 +109,44 @@ final class LocalEngine implements TranslationEngine {
       return;
     }
     _idleTimer?.cancel();
-    _idleTimer = Timer(const Duration(seconds: 20), releaseWarmModel);
+    _idleTimer = Timer(_idleKeepAlive, releaseWarmModel);
   }
 
-  static Future<void> prefetchModel(String modelPath, int modelBytes) async {
-    final reservedBytes = (modelBytes * 1.5).round();
+  static Future<void> prefetchModel(
+    String modelPath,
+    int modelBytes, {
+    String warmPrefix = '',
+  }) async {
+    final reservedBytes = _workingMemoryBytes(modelBytes);
     final config = _config(reservedBytes, allowReuse: true);
     if (!config.reuse) return;
     final revision = _warmRevision;
+    final requestId = ++_nextRequestId;
+    _activeWarmRequestId = requestId;
     try {
       await InferenceRuntime.schedule(InferenceTaskKind.translation, () async {
         final release = await _gate.enter();
         ModelResourceReservation? reservation;
         try {
-          if (revision != _warmRevision) return;
+          if (revision != _warmRevision || _activeWarmRequestId != requestId) {
+            return;
+          }
           reservation = await InferenceRuntime.reserve(
             modelId: modelPath,
             memoryBytes: reservedBytes,
           );
-          await Isolate.run(() => _NativeEngine().warm(modelPath, config));
-          _expireIdleModel(revision);
+          await _PersistentWorker.warm(
+            modelPath: modelPath,
+            config: config,
+            warmPrefix: warmPrefix,
+            requestId: requestId,
+          );
+          if (revision == _warmRevision) {
+            _hasWarmSession = true;
+            _expireIdleModel(revision);
+          }
         } finally {
+          if (_activeWarmRequestId == requestId) _activeWarmRequestId = null;
           await reservation?.release();
           release();
         }
@@ -114,53 +170,36 @@ final class LocalEngine implements TranslationEngine {
     bool allowReuse = false,
   }) {
     final finished = Completer<void>();
+    final requestId = ++_nextRequestId;
     var cancelled = false;
-    var completed = false;
-    SendPort? control;
     void Function()? release;
     final stream = StreamController<List<int>>();
 
     void cancel() {
       if (cancelled || finished.isCompleted) return;
       cancelled = true;
-      control?.send(true);
+      _abortRequest(requestId);
+      _PersistentWorker.cancelRequest(requestId);
+    }
+
+    // Abort any running warmup prompt prefill immediately so a user translation
+    // does not wait behind prefetch decoding, while keeping the loaded session.
+    final warmId = _activeWarmRequestId;
+    if (warmId != null) {
+      _activeWarmRequestId = null;
+      _abortRequest(warmId);
+      _PersistentWorker.cancelRequest(warmId);
     }
 
     unawaited(cancelSignal?.then((_) => cancel()));
     stream.onListen = () async {
-      final events = ReceivePort();
       void finish() {
         if (finished.isCompleted) return;
-        events.close();
-        finished.complete();
         release?.call();
+        finished.complete();
         unawaited(stream.close());
       }
 
-      events.listen((event) {
-        if (event == null) {
-          if (!completed && !cancelled) {
-            stream.addError(
-              StateError('The inference worker exited unexpectedly.'),
-            );
-          }
-          finish();
-        } else if (event is SendPort) {
-          control = event;
-          if (cancelled) event.send(true);
-        } else if (event == true) {
-          completed = true;
-        } else if (!cancelled) {
-          if (event is int) {
-            onSegment?.call(event);
-          } else if (event is List<int>) {
-            stream.add(event);
-          } else {
-            completed = true;
-            stream.addError(StateError('$event'));
-          }
-        }
-      });
       try {
         unawaited(
           InferenceRuntime.schedule(InferenceTaskKind.translation, () async {
@@ -177,7 +216,7 @@ final class LocalEngine implements TranslationEngine {
               } on FileSystemException {
                 // The native loader reports missing model files consistently.
               }
-              final reservedBytes = (modelBytes * 1.5).round();
+              final reservedBytes = _workingMemoryBytes(modelBytes);
               if (reservedBytes > 0) {
                 reservation = await InferenceRuntime.reserve(
                   modelId: modelPath,
@@ -191,30 +230,41 @@ final class LocalEngine implements TranslationEngine {
               final config = _config(reservedBytes, allowReuse: allowReuse);
               final revision = _warmRevision;
               if (config.reuse) _idleTimer?.cancel();
-              await Isolate.spawn(
-                _run,
-                (
-                  events: events.sendPort,
-                  modelPath: modelPath,
-                  prompts: prompts,
-                  libraryName: Platform.isAndroid ? 'liblingora_ai.so' : null,
-                  config: config,
-                ),
-                onExit: events.sendPort,
-                onError: events.sendPort,
+              await _PersistentWorker.translate(
+                requestId: requestId,
+                modelPath: modelPath,
+                prompts: prompts,
+                config: config,
+                isCancelled: () => cancelled,
+                onSegment: onSegment,
+                onChunk: (chunk) {
+                  if (!cancelled && !stream.isClosed) {
+                    stream.add(chunk);
+                  }
+                },
+                onError: (error) {
+                  if (!cancelled && !stream.isClosed) {
+                    stream.addError(error);
+                  }
+                },
               );
-              await finished.future;
-              if (config.reuse) _expireIdleModel(revision);
+              if (!cancelled && config.reuse && revision == _warmRevision) {
+                _hasWarmSession = true;
+                _expireIdleModel(revision);
+              }
+              finish();
             } finally {
               await reservation?.release();
             }
           }).catchError((Object error, StackTrace stack) {
-            if (!cancelled) stream.addError(error, stack);
+            if (!cancelled && !stream.isClosed) {
+              stream.addError(error, stack);
+            }
             finish();
           }),
         );
       } catch (error, stack) {
-        if (!cancelled) stream.addError(error, stack);
+        if (!cancelled && !stream.isClosed) stream.addError(error, stack);
         finish();
       }
     };
@@ -225,35 +275,258 @@ final class LocalEngine implements TranslationEngine {
     return stream.stream;
   }
 
-  static Future<void> _run(
-    ({
-      SendPort events,
-      String modelPath,
-      TranslationPlan prompts,
-      String? libraryName,
-      _InferenceConfig config,
-    })
-    args,
+  static String _defaultLibraryName() => Platform.isIOS
+      ? '@executable_path/Frameworks/LingoraEngine.framework/LingoraEngine'
+      : 'liblingora_ai.so';
+}
+
+final class _PersistentWorker {
+  static _PersistentWorker? _instance;
+  static Future<_PersistentWorker>? _starting;
+
+  _PersistentWorker._(this._commands, this._events);
+
+  final SendPort _commands;
+  final ReceivePort _events;
+  final _pendingWarm = <int, Completer<void>>{};
+  final _activeTranslations =
+      <
+        int,
+        ({
+          Completer<void> done,
+          void Function(int)? onSegment,
+          void Function(List<int>) onChunk,
+          void Function(Object) onError,
+        })
+      >{};
+  Completer<void>? _pendingDrop;
+  var _disposed = false;
+
+  static Future<_PersistentWorker> _ensure() async {
+    final existing = _instance;
+    if (existing != null && !existing._disposed) return existing;
+    final inFlight = _starting;
+    if (inFlight != null) return inFlight;
+
+    final startFuture = () async {
+      final events = ReceivePort();
+      final ready = Completer<SendPort>();
+      late final _PersistentWorker worker;
+      final exitPort = ReceivePort();
+      await Isolate.spawn(
+        _workerMain,
+        (
+          events: events.sendPort,
+          libraryName: Platform.isAndroid
+              ? 'liblingora_ai.so'
+              : (Platform.isIOS
+                    ? '@executable_path/Frameworks/LingoraEngine.framework/LingoraEngine'
+                    : null),
+        ),
+        onExit: exitPort.sendPort,
+        onError: events.sendPort,
+      );
+      events.listen((message) {
+        if (!ready.isCompleted && message is SendPort) {
+          ready.complete(message);
+          return;
+        }
+        worker._handleEvent(message);
+      });
+      exitPort.listen((_) {
+        exitPort.close();
+        if (!ready.isCompleted) {
+          ready.completeError(
+            StateError('The persistent inference worker exited during startup.'),
+          );
+        } else {
+          worker._handleUnexpectedExit();
+        }
+      });
+      final commands = await ready.future;
+      worker = _PersistentWorker._(commands, events);
+      _instance = worker;
+      return worker;
+    }();
+
+    _starting = startFuture;
+    try {
+      return await startFuture;
+    } finally {
+      if (identical(_starting, startFuture)) _starting = null;
+    }
+  }
+
+  void _handleUnexpectedExit() {
+    if (_disposed) return;
+    _disposed = true;
+    _events.close();
+    if (identical(_instance, this)) _instance = null;
+    final error = StateError('The inference worker exited unexpectedly.');
+    for (final completer in _pendingWarm.values) {
+      if (!completer.isCompleted) completer.completeError(error);
+    }
+    _pendingWarm.clear();
+    for (final entry in _activeTranslations.values) {
+      entry.onError(error);
+      if (!entry.done.isCompleted) entry.done.complete();
+    }
+    _activeTranslations.clear();
+    if (_pendingDrop != null && !_pendingDrop!.isCompleted) {
+      _pendingDrop!.complete();
+      _pendingDrop = null;
+    }
+  }
+
+  void _handleEvent(Object? event) {
+    if (event is! List || event.isEmpty) {
+      // Uncaught isolate error from onError is a 2-element list [err, stack].
+      return;
+    }
+    final kind = event[0];
+    if (kind == 'dropped') {
+      final drop = _pendingDrop;
+      _pendingDrop = null;
+      if (drop != null && !drop.isCompleted) drop.complete();
+      return;
+    }
+    if (event.length < 2 || event[1] is! int) return;
+    final requestId = event[1] as int;
+    if (kind == 'warmDone') {
+      final completer = _pendingWarm.remove(requestId);
+      if (completer != null && !completer.isCompleted) completer.complete();
+      return;
+    }
+    final entry = _activeTranslations[requestId];
+    if (entry == null) return;
+    switch (kind) {
+      case 'segment':
+        entry.onSegment?.call(event[2] as int);
+      case 'chunk':
+        entry.onChunk(event[2] as List<int>);
+      case 'error':
+        entry.onError(StateError('${event[2]}'));
+      case 'done':
+        _activeTranslations.remove(requestId);
+        if (!entry.done.isCompleted) entry.done.complete();
+    }
+  }
+
+  static void cancelRequest(int requestId) {
+    final instance = _instance;
+    if (instance == null || instance._disposed) return;
+    instance._commands.send(['cancel', requestId]);
+  }
+
+  static Future<void> dropIdle() async {
+    final instance = _instance;
+    if (instance == null || instance._disposed) return;
+    final done = instance._pendingDrop ??= Completer<void>();
+    instance._commands.send(['drop']);
+    await done.future;
+  }
+
+  static Future<void> warm({
+    required String modelPath,
+    required _InferenceConfig config,
+    required String warmPrefix,
+    required int requestId,
+  }) async {
+    final worker = await _ensure();
+    final done = Completer<void>();
+    worker._pendingWarm[requestId] = done;
+    worker._commands.send(['warm', requestId, modelPath, config, warmPrefix]);
+    await done.future;
+  }
+
+  static Future<void> translate({
+    required int requestId,
+    required String modelPath,
+    required TranslationPlan prompts,
+    required _InferenceConfig config,
+    required bool Function() isCancelled,
+    required void Function(int)? onSegment,
+    required void Function(List<int>) onChunk,
+    required void Function(Object) onError,
+  }) async {
+    final worker = await _ensure();
+    if (isCancelled()) return;
+    final done = Completer<void>();
+    worker._activeTranslations[requestId] = (
+      done: done,
+      onSegment: onSegment,
+      onChunk: onChunk,
+      onError: onError,
+    );
+    worker._commands.send(['translate', requestId, modelPath, prompts, config]);
+    await done.future;
+  }
+
+  static Future<void> _workerMain(
+    ({SendPort events, String? libraryName}) startup,
   ) async {
     final commands = ReceivePort();
-    var cancelled = false;
-    final subscription = commands.listen((_) => cancelled = true);
-    args.events.send(commands.sendPort);
-    try {
-      final engine = _NativeEngine(libraryName: args.libraryName);
-      await engine.run(
-        args.modelPath,
-        args.prompts,
-        args.events,
-        () => cancelled,
-        config: args.config,
-      );
-      args.events.send(true);
-    } catch (error) {
-      args.events.send(error.toString());
-    } finally {
-      await subscription.cancel();
-      commands.close();
+    startup.events.send(commands.sendPort);
+    var latestCancelledId = 0;
+    _NativeEngine? engine;
+
+    _NativeEngine resolveEngine() =>
+        engine ??= _NativeEngine(libraryName: startup.libraryName);
+
+    await for (final message in commands) {
+      if (message is! List || message.isEmpty) continue;
+      final command = message[0] as String;
+      switch (command) {
+        case 'cancel':
+          final id = message[1] as int;
+          if (id > latestCancelledId) latestCancelledId = id;
+        case 'drop':
+          try {
+            engine?.dropIdleSession();
+          } catch (_) {}
+          startup.events.send(['dropped']);
+        case 'warm':
+          final requestId = message[1] as int;
+          final path = message[2] as String;
+          final config = message[3] as _InferenceConfig;
+          final warmPrefix = message[4] as String;
+          try {
+            if (latestCancelledId < requestId) {
+              resolveEngine().warm(
+                path,
+                config,
+                warmPrefix: warmPrefix,
+                requestId: requestId,
+                cancelled: () => latestCancelledId >= requestId,
+              );
+            }
+          } catch (_) {
+            // Warmup is best-effort.
+          } finally {
+            startup.events.send(['warmDone', requestId]);
+          }
+        case 'translate':
+          final requestId = message[1] as int;
+          final path = message[2] as String;
+          final prompts = message[3] as TranslationPlan;
+          final config = message[4] as _InferenceConfig;
+          try {
+            if (latestCancelledId < requestId) {
+              await resolveEngine().run(
+                path,
+                prompts,
+                startup.events,
+                requestId,
+                () => latestCancelledId >= requestId,
+                config: config,
+              );
+            }
+          } catch (error) {
+            startup.events.send(['error', requestId, error.toString()]);
+          } finally {
+            startup.events.send(['done', requestId]);
+          }
+      }
     }
   }
 }
@@ -290,6 +563,14 @@ final class _NativeEngine {
       _library.providesSymbol('lingora_load_reusable') &&
       _library.providesSymbol('lingora_close_reusable');
 
+  void dropIdleSession() {
+    if (_library.providesSymbol('lingora_drop_idle_translation')) {
+      _library.lookupFunction<Void Function(), void Function()>(
+        'lingora_drop_idle_translation',
+      )();
+    }
+  }
+
   Pointer<Void> _load(String path, _InferenceConfig config, bool reuse) {
     final nativePath = path.toNativeUtf8();
     try {
@@ -318,20 +599,51 @@ final class _NativeEngine {
     >(reuse ? 'lingora_close_reusable' : 'lingora_close')(session);
   }
 
-  void warm(String path, _InferenceConfig config) {
-    if (!_supportsReuse) return;
+  void warm(
+    String path,
+    _InferenceConfig config, {
+    required String warmPrefix,
+    required int requestId,
+    required bool Function() cancelled,
+  }) {
+    if (!_supportsReuse || cancelled()) return;
     final session = _load(path, config, true);
-    if (session != nullptr) _close(session, true);
+    if (session == nullptr) return;
+    try {
+      if (!cancelled() &&
+          warmPrefix.isNotEmpty &&
+          _library.providesSymbol('lingora_warm_prompt')) {
+        final nativePrefix = warmPrefix.toNativeUtf8();
+        try {
+          _library.lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Utf8>, Uint64),
+            int Function(Pointer<Void>, Pointer<Utf8>, int)
+          >('lingora_warm_prompt')(session, nativePrefix, requestId);
+        } finally {
+          calloc.free(nativePrefix);
+        }
+      }
+    } finally {
+      _close(session, true);
+    }
   }
 
   Future<void> run(
     String path,
     TranslationPlan prompts,
     SendPort events,
+    int requestId,
     bool Function() cancelled, {
     required _InferenceConfig config,
   }) async {
     final reuse = config.reuse && _supportsReuse;
+    final supportsBeginRequest = _library.providesSymbol('lingora_begin_request');
+    final beginRequest = supportsBeginRequest
+        ? _library.lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Utf8>, Uint64),
+            int Function(Pointer<Void>, Pointer<Utf8>, int)
+          >('lingora_begin_request')
+        : null;
     final begin = _library
         .lookupFunction<
           Int32 Function(Pointer<Void>, Pointer<Utf8>),
@@ -354,31 +666,39 @@ final class _NativeEngine {
       for (final (index, segment) in prompts.segments.indexed) {
         await Future<void>.delayed(Duration.zero);
         if (cancelled()) return;
-        events.send(index + 1);
+        events.send(['segment', requestId, index + 1]);
         final nativePrompt = segment.text.toNativeUtf8();
+        final int beginStatus;
         try {
-          if (begin(session, nativePrompt) != 0) {
-            throw StateError(error().toDartString());
-          }
+          beginStatus = beginRequest != null
+              ? beginRequest(session, nativePrompt, requestId)
+              : begin(session, nativePrompt);
         } finally {
           calloc.free(nativePrompt);
         }
-        if (segment.before.isNotEmpty) events.send(utf8.encode(segment.before));
+        if (beginStatus == 1 || cancelled()) return;
+        if (beginStatus != 0) throw StateError(error().toDartString());
+        if (segment.before.isNotEmpty) {
+          events.send(['chunk', requestId, utf8.encode(segment.before)]);
+        }
         var emitted = false;
         while (!cancelled()) {
           final size = next(session, buffer, 8192);
           if (size == -1) break;
+          if (size == -3) return;
           if (size < -1) throw StateError(error().toDartString());
           if (size > 0) {
             emitted = true;
-            events.send(buffer.asTypedList(size).toList());
+            events.send(['chunk', requestId, buffer.asTypedList(size).toList()]);
           }
           await Future<void>.delayed(Duration.zero);
         }
         if (cancelled()) return;
         if (!emitted) throw StateError('第 ${index + 1} 段未生成译文。');
       }
-      if (prompts.after.isNotEmpty) events.send(utf8.encode(prompts.after));
+      if (prompts.after.isNotEmpty) {
+        events.send(['chunk', requestId, utf8.encode(prompts.after)]);
+      }
     } finally {
       if (session != nullptr) _close(session, reuse);
       calloc.free(buffer);

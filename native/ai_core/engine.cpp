@@ -1,15 +1,17 @@
 #include "engine.h"
 
+#include <ggml-backend.h>
+#include <ggml-cpu.h>
 #include <llama.h>
 
 #if defined(__ANDROID__)
+#include <android/log.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
-#include <android/log.h>
 #include <dlfcn.h>
-#include <ggml-backend.h>
 #endif
 
 #ifdef LINGORA_MULTIMODAL_OCR
@@ -20,7 +22,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -36,9 +40,12 @@
 
 namespace {
 std::atomic_flag engine_busy = ATOMIC_FLAG_INIT;
+std::atomic<uint64_t> cancelled_up_to{0};
 std::once_flag initialization;
 thread_local std::string last_error;
 constexpr int batch_size = 512;
+
+struct RequestAborted final {};
 
 void initialize_backend() {
 #ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
@@ -86,16 +93,40 @@ struct Session {
     std::unique_ptr<llama_context, decltype(&llama_free)> context{nullptr, llama_free};
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler{nullptr, llama_sampler_free};
     const llama_vocab* vocab = nullptr;
-    int context_size = 4096;
+    int context_size = 2048;
     int remaining = 0;
     std::optional<llama_token> pending_token;
+    std::atomic<uint64_t> active_request_id{0};
+    ggml_threadpool_t threadpool = nullptr;
+    void (*threadpool_free_fn)(ggml_threadpool_t) = nullptr;
+    void (*threadpool_pause_fn)(ggml_threadpool_t) = nullptr;
 #if defined(__ANDROID__)
     std::optional<struct stat> model_file;
     std::vector<llama_token> prompt_tokens;
     int threads = 0;
     int gpu_layers = 0;
+    int64_t prompt_started_us = 0;
+    bool first_token_logged = true;
 #endif
+
+    ~Session() {
+        if (context) {
+            llama_detach_threadpool(context.get());
+            context.reset();
+        }
+        if (threadpool && threadpool_free_fn) {
+            threadpool_free_fn(threadpool);
+            threadpool = nullptr;
+        }
+    }
 };
+
+bool session_aborted(void* data) {
+    const auto* session = static_cast<const Session*>(data);
+    if (!session) return false;
+    const uint64_t request_id = session->active_request_id.load(std::memory_order_acquire);
+    return request_id != 0 && cancelled_up_to.load(std::memory_order_acquire) >= request_id;
+}
 
 #if defined(__ANDROID__)
 std::mutex idle_mutex;
@@ -107,10 +138,67 @@ bool same_file(const struct stat& left, const struct stat& right) {
         left.st_mtim.tv_sec == right.st_mtim.tv_sec &&
         left.st_mtim.tv_nsec == right.st_mtim.tv_nsec;
 }
+
+int64_t read_sysfs_int64(const std::string& path, int64_t fallback = -1) {
+    std::ifstream file(path);
+    if (!file) return fallback;
+    int64_t value = fallback;
+    file >> value;
+    return file.fail() ? fallback : value;
+}
+
+std::vector<int> detect_performance_cpus() {
+    struct CpuFreq {
+        int id;
+        int64_t max_freq_khz;
+    };
+    std::vector<CpuFreq> online;
+    int64_t min_freq = -1;
+    int64_t max_freq = -1;
+    for (int cpu = 0; cpu < GGML_MAX_N_THREADS; ++cpu) {
+        const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(cpu);
+        const int64_t is_online = read_sysfs_int64(base + "/online", cpu == 0 ? 1 : -1);
+        if (is_online == 0) continue;
+        const int64_t freq = read_sysfs_int64(base + "/cpufreq/cpuinfo_max_freq", -1);
+        if (freq <= 0) continue;
+        online.push_back({cpu, freq});
+        min_freq = min_freq < 0 ? freq : std::min(min_freq, freq);
+        max_freq = std::max(max_freq, freq);
+    }
+    if (online.empty() || max_freq <= min_freq) {
+        return {};
+    }
+    std::vector<int> fast;
+    for (const auto& entry : online) {
+        if ((entry.max_freq_khz * 100 >= max_freq * 75) ||
+            (entry.max_freq_khz > min_freq && entry.max_freq_khz * 100 >= min_freq * 115)) {
+            fast.push_back(entry.id);
+        }
+    }
+    return fast;
+}
+
+int64_t current_rss_bytes() {
+    std::ifstream statm("/proc/self/statm");
+    int64_t size_pages = 0;
+    int64_t resident_pages = 0;
+    if (!(statm >> size_pages >> resident_pages) || resident_pages <= 0) {
+        return -1;
+    }
+    const long page_size = sysconf(_SC_PAGESIZE);
+    return page_size > 0 ? resident_pages * static_cast<int64_t>(page_size) : -1;
+}
 #endif
 
-void decode(llama_context* context, llama_token* tokens, int32_t count) {
-    if (llama_decode(context, llama_batch_get_one(tokens, count)) != 0) {
+void decode_tokens(llama_context* context, llama_token* tokens, int32_t count, Session* session = nullptr) {
+    if (session && session_aborted(session)) {
+        throw RequestAborted{};
+    }
+    const int status = llama_decode(context, llama_batch_get_one(tokens, count));
+    if (session && session_aborted(session)) {
+        throw RequestAborted{};
+    }
+    if (status != 0) {
         throw std::runtime_error("llama.cpp could not decode the current batch.");
     }
 }
@@ -132,10 +220,16 @@ void* load_session(
             throw std::runtime_error("Another translation is still releasing the engine.");
         }
         std::call_once(initialization, initialize_backend);
-#ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
+#if defined(__ANDROID__)
         const auto load_started = ggml_time_us();
-#endif
+        const auto perf_cpus = detect_performance_cpus();
+        int32_t threads = std::clamp(requested_threads, 1, 32);
+        if (!perf_cpus.empty()) {
+            threads = std::clamp(requested_threads, 1, static_cast<int32_t>(perf_cpus.size()));
+        }
+#else
         const auto threads = std::clamp(requested_threads, 1, 32);
+#endif
         const auto context_length = std::clamp(requested_context, 512, 4096);
         const auto gpu_layers = std::max(0, requested_gpu_layers);
 #if defined(__ANDROID__)
@@ -151,11 +245,11 @@ void* load_session(
                 idle_session->context_size == context_length &&
                 idle_session->gpu_layers == gpu_layers) {
                 std::swap(session->lease.owned, idle_session->lease.owned);
-#ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
+                idle_session->active_request_id.store(0, std::memory_order_release);
                 __android_log_print(ANDROID_LOG_INFO, "LingoraEngine",
-                                    "Model session reused in %.1f ms",
-                                    (ggml_time_us() - load_started) / 1000.0);
-#endif
+                                    "Model session reused in %.1f ms (threads=%d, ctx=%d)",
+                                    (ggml_time_us() - load_started) / 1000.0,
+                                    threads, context_length);
                 return idle_session.release();
             }
             idle_session.reset();
@@ -176,9 +270,40 @@ void* load_session(
         params.n_ubatch = batch_size;
         params.n_threads = threads;
         params.n_threads_batch = threads;
+        params.abort_callback = session_aborted;
+        params.abort_callback_data = session.get();
         session->context_size = context_length;
         session->context.reset(llama_init_from_model(session->model.get(), params));
         if (!session->context) throw std::runtime_error("Could not allocate the inference context.");
+        if (auto* cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) {
+            if (auto* cpu_reg = ggml_backend_dev_backend_reg(cpu_dev)) {
+                using threadpool_new_t = ggml_threadpool_t (*)(struct ggml_threadpool_params*);
+                using threadpool_free_t = void (*)(ggml_threadpool_t);
+                using threadpool_pause_t = void (*)(ggml_threadpool_t);
+                auto* new_fn = reinterpret_cast<threadpool_new_t>(
+                    ggml_backend_reg_get_proc_address(cpu_reg, "ggml_threadpool_new"));
+                auto* free_fn = reinterpret_cast<threadpool_free_t>(
+                    ggml_backend_reg_get_proc_address(cpu_reg, "ggml_threadpool_free"));
+                auto* pause_fn = reinterpret_cast<threadpool_pause_t>(
+                    ggml_backend_reg_get_proc_address(cpu_reg, "ggml_threadpool_pause"));
+                if (new_fn && free_fn) {
+                    struct ggml_threadpool_params ttp = ggml_threadpool_params_default(threads);
+#if defined(__ANDROID__)
+                    for (const int cpu : perf_cpus) {
+                        if (cpu >= 0 && cpu < GGML_MAX_N_THREADS) {
+                            ttp.cpumask[cpu] = true;
+                        }
+                    }
+#endif
+                    if (auto* pool = new_fn(&ttp)) {
+                        session->threadpool = pool;
+                        session->threadpool_free_fn = free_fn;
+                        session->threadpool_pause_fn = pause_fn;
+                        llama_attach_threadpool(session->context.get(), pool, pool);
+                    }
+                }
+            }
+        }
         session->sampler.reset(llama_sampler_chain_init(llama_sampler_chain_default_params()));
         if (!session->sampler) throw std::runtime_error("Could not initialize sampling.");
         auto* sampler = session->sampler.get();
@@ -188,10 +313,26 @@ void* load_session(
         llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.6f, 1));
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
-#ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
-        __android_log_print(ANDROID_LOG_INFO, "LingoraEngine",
-                            "Model session loaded in %.1f ms",
-                            (ggml_time_us() - load_started) / 1000.0);
+#if defined(__ANDROID__)
+        std::string cpu_mask_log = "default";
+        if (!perf_cpus.empty()) {
+            cpu_mask_log.clear();
+            for (size_t i = 0; i < perf_cpus.size(); ++i) {
+                if (i > 0) cpu_mask_log += ',';
+                cpu_mask_log += std::to_string(perf_cpus[i]);
+            }
+        }
+        const int64_t rss_bytes = current_rss_bytes();
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            "LingoraEngine",
+            "Model session loaded in %.1f ms (threads=%d, big_cores=%s, ctx=%d, gpu_layers=%d, rss=%.1f MiB)",
+            (ggml_time_us() - load_started) / 1000.0,
+            threads,
+            cpu_mask_log.c_str(),
+            context_length,
+            gpu_layers,
+            rss_bytes > 0 ? rss_bytes / (1024.0 * 1024.0) : -1.0);
 #endif
         return session.release();
     } catch (const std::exception& error) {
@@ -201,7 +342,7 @@ void* load_session(
 }
 
 extern "C" LINGORA_EXPORT void* lingora_load(const char* path) {
-    return load_session(path, 4, 4096, 0);
+    return load_session(path, 4, 2048, 0);
 }
 
 extern "C" LINGORA_EXPORT void* lingora_load_with_config(
@@ -212,23 +353,68 @@ extern "C" LINGORA_EXPORT void* lingora_load_with_config(
     return load_session(path, threads, context_length, gpu_layers);
 }
 
-extern "C" LINGORA_EXPORT int32_t lingora_begin(void* opaque, const char* prompt) {
-    try {
-#ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
-        const auto prompt_started = ggml_time_us();
+extern "C" LINGORA_EXPORT void lingora_cancel_request(uint64_t request_id) {
+    if (request_id == 0) return;
+    uint64_t current = cancelled_up_to.load(std::memory_order_relaxed);
+    while (current < request_id &&
+           !cancelled_up_to.compare_exchange_weak(
+               current, request_id, std::memory_order_release, std::memory_order_relaxed)) {
+    }
+}
+
+extern "C" LINGORA_EXPORT int64_t lingora_process_rss_bytes() {
+#if defined(__ANDROID__)
+    return current_rss_bytes();
+#elif defined(__linux__)
+    std::ifstream statm("/proc/self/statm");
+    int64_t size_pages = 0;
+    int64_t resident_pages = 0;
+    if (!(statm >> size_pages >> resident_pages) || resident_pages <= 0) {
+        return -1;
+    }
+    const long page_size = sysconf(_SC_PAGESIZE);
+    return page_size > 0 ? resident_pages * static_cast<int64_t>(page_size) : -1;
+#else
+    return -1;
 #endif
-        auto& session = *static_cast<Session*>(opaque);
+}
+
+namespace {
+int32_t begin_session(void* opaque, const char* prompt, uint64_t request_id, bool warm_only) {
+    if (!opaque || !prompt) {
+        last_error = "Invalid translation session or prompt.";
+        return -1;
+    }
+    auto& session = *static_cast<Session*>(opaque);
+#if defined(__ANDROID__)
+    const auto prompt_started = ggml_time_us();
+#endif
+    session.active_request_id.store(request_id, std::memory_order_release);
+    try {
         session.remaining = 0;
         session.pending_token.reset();
+        if (session_aborted(&session)) {
+            throw RequestAborted{};
+        }
         const int input_limit = std::max(1, session.context_size - 1);
         std::vector<llama_token> tokens(input_limit);
-        const int count = llama_tokenize(session.vocab, prompt, std::strlen(prompt), tokens.data(), tokens.size(), false, true);
+        const int count = llama_tokenize(
+            session.vocab, prompt, std::strlen(prompt), tokens.data(), tokens.size(), false, true);
         if (count <= 0) throw std::runtime_error("The input exceeds the supported context length.");
+#if defined(__ANDROID__)
+        if (warm_only &&
+            session.prompt_tokens.size() >= static_cast<size_t>(count) &&
+            std::equal(tokens.begin(), tokens.begin() + count, session.prompt_tokens.begin())) {
+            session.active_request_id.store(0, std::memory_order_release);
+            return 0;
+        }
+#endif
         const auto memory = llama_get_memory(session.context.get());
         int cached = 0;
 #if defined(__ANDROID__)
-        // Re-evaluate the final prompt token so its logits are available for sampling.
-        const auto common = std::mismatch(tokens.begin(), tokens.begin() + count - 1,
+        const int match_limit = warm_only ? count : std::max(0, count - 1);
+        const auto common = std::mismatch(
+            tokens.begin(), tokens.begin() + match_limit,
             session.prompt_tokens.begin(), session.prompt_tokens.end());
         cached = static_cast<int>(common.first - tokens.begin());
         session.prompt_tokens.clear();
@@ -237,7 +423,7 @@ extern "C" LINGORA_EXPORT int32_t lingora_begin(void* opaque, const char* prompt
         if (!cached) llama_memory_clear(memory, false);
         llama_sampler_reset(session.sampler.get());
         for (int offset = cached; offset < count; offset += batch_size) {
-            decode(session.context.get(), tokens.data() + offset, std::min(batch_size, count - offset));
+            decode_tokens(session.context.get(), tokens.data() + offset, std::min(batch_size, count - offset), &session);
         }
 #if defined(__ANDROID__)
         if (session.model_file) {
@@ -245,17 +431,66 @@ extern "C" LINGORA_EXPORT int32_t lingora_begin(void* opaque, const char* prompt
             session.prompt_tokens = std::move(tokens);
         }
 #endif
-        session.remaining = session.context_size - count - 1;
-#ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
-        __android_log_print(ANDROID_LOG_INFO, "LingoraEngine",
-                            "Prompt evaluated in %.1f ms (%d tokens, %d reused)",
-                            (ggml_time_us() - prompt_started) / 1000.0, count, cached);
+        session.remaining = warm_only ? 0 : (session.context_size - count - 1);
+        if (warm_only) {
+            session.active_request_id.store(0, std::memory_order_release);
+        }
+#if defined(__ANDROID__)
+        session.prompt_started_us = prompt_started;
+        session.first_token_logged = warm_only;
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            "LingoraEngine",
+            "%s in %.1f ms (%d tokens, %d reused)",
+            warm_only ? "Warm prompt cached" : "Prompt evaluated",
+            (ggml_time_us() - prompt_started) / 1000.0,
+            count,
+            cached);
 #endif
         return 0;
+    } catch (const RequestAborted&) {
+#if defined(__ANDROID__)
+        session.prompt_tokens.clear();
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            "LingoraEngine",
+            "%s aborted in %.1f ms (request=%llu)",
+            warm_only ? "Warm prompt" : "Prompt",
+            (ggml_time_us() - prompt_started) / 1000.0,
+            static_cast<unsigned long long>(request_id));
+#endif
+        if (auto* memory = llama_get_memory(session.context.get())) {
+            llama_memory_clear(memory, false);
+        }
+        session.pending_token.reset();
+        session.remaining = 0;
+        session.active_request_id.store(0, std::memory_order_release);
+        return 1;
     } catch (const std::exception& error) {
+        if (auto* memory = llama_get_memory(session.context.get())) {
+            llama_memory_clear(memory, false);
+        }
+#if defined(__ANDROID__)
+        session.prompt_tokens.clear();
+#endif
+        session.active_request_id.store(0, std::memory_order_release);
         last_error = error.what();
         return -1;
     }
+}
+}
+
+extern "C" LINGORA_EXPORT int32_t lingora_begin_request(void* opaque, const char* prompt, uint64_t request_id) {
+    return begin_session(opaque, prompt, request_id, false);
+}
+
+extern "C" LINGORA_EXPORT int32_t lingora_warm_prompt(void* opaque, const char* prompt_prefix, uint64_t request_id) {
+    if (!prompt_prefix || !*prompt_prefix) return 0;
+    return begin_session(opaque, prompt_prefix, request_id, true);
+}
+
+extern "C" LINGORA_EXPORT int32_t lingora_begin(void* opaque, const char* prompt) {
+    return begin_session(opaque, prompt, 0, false);
 }
 
 extern "C" LINGORA_EXPORT void* lingora_open(const char* path, const char* prompt) {
@@ -266,20 +501,42 @@ extern "C" LINGORA_EXPORT void* lingora_open(const char* path, const char* promp
 }
 
 extern "C" LINGORA_EXPORT int32_t lingora_next(void* opaque, uint8_t* output, int32_t capacity) {
+    auto& session = *static_cast<Session*>(opaque);
     try {
-        auto& session = *static_cast<Session*>(opaque);
+        if (session_aborted(&session)) {
+            throw RequestAborted{};
+        }
         if (session.remaining-- <= 0) throw std::runtime_error("The translation reached the context limit.");
         if (session.pending_token) {
-            decode(session.context.get(), &*session.pending_token, 1);
+            decode_tokens(session.context.get(), &*session.pending_token, 1, &session);
             session.pending_token.reset();
         }
         auto token = llama_sampler_sample(session.sampler.get(), session.context.get(), -1);
-        if (llama_vocab_is_eog(session.vocab, token)) return -1;
+        if (llama_vocab_is_eog(session.vocab, token)) {
+            session.active_request_id.store(0, std::memory_order_release);
+            return -1;
+        }
         const int size = llama_token_to_piece(session.vocab, token, reinterpret_cast<char*>(output), capacity, 0, false);
         if (size < 0) throw std::runtime_error("The token exceeds the output buffer.");
         session.pending_token = token;
+#if defined(__ANDROID__)
+        if (!session.first_token_logged && session.prompt_started_us > 0) {
+            session.first_token_logged = true;
+            __android_log_print(
+                ANDROID_LOG_INFO,
+                "LingoraEngine",
+                "First token in %.1f ms from prompt start",
+                (ggml_time_us() - session.prompt_started_us) / 1000.0);
+        }
+#endif
         return size;
+    } catch (const RequestAborted&) {
+        session.pending_token.reset();
+        session.remaining = 0;
+        session.active_request_id.store(0, std::memory_order_release);
+        return -3;
     } catch (const std::exception& error) {
+        session.active_request_id.store(0, std::memory_order_release);
         last_error = error.what();
         return -2;
     }
@@ -299,7 +556,11 @@ extern "C" LINGORA_EXPORT void lingora_close_reusable(void* opaque) {
     std::unique_ptr<Session> session(static_cast<Session*>(opaque));
     if (!session || !session->model_file) return;
     llama_synchronize(session->context.get());
+    session->active_request_id.store(0, std::memory_order_release);
     session->pending_token.reset();
+    if (session->threadpool && session->threadpool_pause_fn) {
+        session->threadpool_pause_fn(session->threadpool);
+    }
     std::lock_guard<std::mutex> lock(idle_mutex);
     session->lease.release();
     idle_session = std::move(session);
@@ -426,7 +687,7 @@ extern "C" LINGORA_EXPORT const char* lingora_ocr_read(
                 vocabulary, token, bytes.data(), static_cast<int32_t>(bytes.size()), 0, false);
             if (count < 0) throw std::runtime_error("The OCR token exceeds the output buffer.");
             session.text.append(bytes.data(), count);
-            decode(session.context.get(), &token, 1);
+            decode_tokens(session.context.get(), &token, 1);
         }
         throw std::runtime_error("The OCR text exceeded the region output limit.");
     } catch (const std::exception& error) {

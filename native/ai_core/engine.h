@@ -20,6 +20,10 @@ void* lingora_load_with_config(
     int32_t context_length,
     int32_t gpu_layers);
 int32_t lingora_begin(void* session, const char* prompt);
+void lingora_cancel_request(uint64_t request_id);
+int32_t lingora_begin_request(void* session, const char* prompt, uint64_t request_id);
+int32_t lingora_warm_prompt(void* session, const char* prompt_prefix, uint64_t request_id);
+int64_t lingora_process_rss_bytes();
 void* lingora_open(const char* path, const char* prompt);
 int32_t lingora_next(void* session, uint8_t* output, int32_t capacity);
 void lingora_close(void* session);
