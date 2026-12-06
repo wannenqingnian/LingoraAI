@@ -2,6 +2,13 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-06 Android Vulkan GPU 与 NNAPI NPU 硬件加速接入（v0.1.7）
+
+- GPU 加速（Vulkan）：为 `llama.cpp`（文本翻译 `Hy-MT3` 与多模态 `GLM-OCR`）在 Android `arm64-v8a` 与 `x86_64` 接入 `ggml-vulkan` 动态后端（`libggml-vulkan.so`）；新增 `scripts/build/setup-vulkan.ps1` 引入 Khronos `Vulkan-Hpp` `v1.3.275`（来源 `https://github.com/KhronosGroup/Vulkan-Hpp/archive/refs/tags/v1.3.275.tar.gz`，Apache-2.0 许可，SHA-256 `F5E67D90979296664A733E14EFDEDAE2198DC11F888F7569B84BF71775D79909`），结合 Android NDK 28.2 内置 `glslc`、`spirv-headers`、API 28 `libvulkan.so` 及独立 MSVC 宿主工具链在编译期生成全部 SPIR-V 着色器。运行时在 API 28+ 自动加载 `libggml-vulkan.so` 并过滤 SwiftShader/llvmpipe 等软件光栅化驱动；GPU 加载或上下文分配失败时自动记录状态并无感回退 CPU（省电模式保留 `gpuLayers = 0`）。
+- NPU / NNAPI 加速与 OCR 会话复用：`PP-OCRv6`（`native/ai_core/ocr_jni.cpp`）通过动态解析 `libonnxruntime.so`（v1.28.2）导出的 `OrtSessionOptionsAppendExecutionProvider_Nnapi` 开启 FP16 硬件执行（`NNAPI_FLAG_USE_FP16 | NNAPI_FLAG_CPU_DISABLED`），并新增最多 3 组 OCR 模型内存会话缓存（避免逐行检测方向分类器重复加载模型与重复构图），当 NNAPI 创建或推理异常时自动降级为 CPU 重试。离线 `SenseVoice` ASR（`speech_jni.cpp`）与 `Supertonic-3` / `VITS` TTS（`tts_jni.cpp`）在 API 29+ 检测到 `ANEURALNETWORKS_DEVICE_ACCELERATOR` 时尝试 `provider = "nnapi"` 并在失败/空输出时回退 CPU（Silero VAD 与流式语音维持低延迟 CPU）。
+- 真机探测与设置展示：`nativeHardwareReport()` JNI 结合 `ANeuralNetworksDevice_getType` 与 `ggml_backend_dev_by_type` 上报真实 GPU/NPU 名称与可用后端（`vulkan` / `nnapi` / `npu`）；「设置 → 硬件与资源调度」新增 GPU 与 NPU 状态行。
+- `0.1.7+8` 校验与待测项：`flutter analyze --no-fatal-infos` 0 错误 0 警告（保留 4 条既有提示）；全量 29 个 Flutter 测试文件共 123 条用例逐文件运行全部通过；x86_64（`92,761,114` 字节）与 ARM64（`91,464,737` 字节）拆分 Release APK（`versionCode` 4008 / 2008）通过 v2 签名、`zipalign` 4 字节对齐与 0 模型权重校验（仅含 `AssetManifest.bin` 与 `DebugProbesKt.bin`），并包含 `libggml-vulkan.so`。宿主机未连接 Android 真机或模拟器，Vulkan GPU 实测加速比、NNAPI NPU 分区兼容及跨芯片真机回退行为仍待实机验证；iOS 与 HarmonyOS 未构建测试。
+
 ## 2026-12-05 模型资源页精简、TTS 管理跳转、自动识别术语与下载重连（v0.1.6）
 
 - 模型资源与页面精简：`AI 模型与资源` 去除多余技术标签（类型/运行时/许可/短哈希），补充中文类别与摘要说明，仅在检查更新或可回滚时展示顶部状态卡片，并将“启动时自动检查目录 / 显示实验版资源”收纳进底部“目录设置”折叠项；同步精简设置、引擎管理、语音和 OCR 页面的冗长介绍卡片与技术文本。

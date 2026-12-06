@@ -1,6 +1,9 @@
+#include <android/log.h>
 #include <jni.h>
 
 #include <c-api.h>
+
+#include "hardware_probe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -143,26 +146,40 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeSynthesizeSherpaTts(
             supertonic.voice_style = voice.c_str();
         }
         config.model.num_threads = 2;
-        config.model.provider = "cpu";
         config.model.debug = 0;
         config.max_num_sentences = 2;
         config.silence_scale = 0.2f;
         config.rule_fsts = rules.empty() ? nullptr : rules.c_str();
 
-        tts = SherpaOnnxCreateOfflineTts(&config);
+        const auto nnapi = lingora::hw::probe_nnapi();
+        if (nnapi.has_npu_accelerator) {
+            config.model.provider = "nnapi";
+            tts = SherpaOnnxCreateOfflineTts(&config);
+        }
+        bool using_nnapi = tts != nullptr;
+        if (tts == nullptr) {
+            config.model.provider = "cpu";
+            tts = SherpaOnnxCreateOfflineTts(&config);
+        }
         if (tts == nullptr) {
             throw std::runtime_error("sherpa-onnx could not load the TTS model.");
         }
-        const auto speakers = SherpaOnnxOfflineTtsNumSpeakers(tts);
-        const auto selected_speaker = std::clamp(
-            static_cast<int32_t>(speaker_id),
-            0,
-            std::max(0, speakers - 1));
-        const auto speech_rate = std::clamp(speed, 0.5f, 2.0f);
-        if (language.empty()) {
-            audio = SherpaOnnxOfflineTtsGenerate(
-                tts, input.c_str(), selected_speaker, speech_rate);
-        } else {
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            "LingoraTts",
+            "TTS provider: %s",
+            using_nnapi ? "nnapi" : "cpu");
+        auto synthesize_once = [&](const SherpaOnnxOfflineTts* active) {
+            const auto speakers = SherpaOnnxOfflineTtsNumSpeakers(active);
+            const auto selected_speaker = std::clamp(
+                static_cast<int32_t>(speaker_id),
+                0,
+                std::max(0, speakers - 1));
+            const auto speech_rate = std::clamp(speed, 0.5f, 2.0f);
+            if (language.empty()) {
+                return SherpaOnnxOfflineTtsGenerate(
+                    active, input.c_str(), selected_speaker, speech_rate);
+            }
             const auto extra = "{\"lang\":\"" + language + "\"}";
             SherpaOnnxGenerationConfig generation{};
             generation.sid = selected_speaker;
@@ -170,8 +187,23 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeSynthesizeSherpaTts(
             generation.silence_scale = config.silence_scale;
             generation.num_steps = 8;
             generation.extra = extra.c_str();
-            audio = SherpaOnnxOfflineTtsGenerateWithConfig(
-                tts, input.c_str(), &generation, nullptr, nullptr);
+            return SherpaOnnxOfflineTtsGenerateWithConfig(
+                active, input.c_str(), &generation, nullptr, nullptr);
+        };
+        audio = synthesize_once(tts);
+        if (audio == nullptr && using_nnapi) {
+            __android_log_print(
+                ANDROID_LOG_WARN,
+                "LingoraTts",
+                "TTS NNAPI failed to synthesize; retrying with CPU.");
+            SherpaOnnxDestroyOfflineTts(tts);
+            tts = nullptr;
+            config.model.provider = "cpu";
+            tts = SherpaOnnxCreateOfflineTts(&config);
+            if (tts == nullptr) {
+                throw std::runtime_error("sherpa-onnx could not load the TTS model.");
+            }
+            audio = synthesize_once(tts);
         }
         if (audio == nullptr) {
             throw std::runtime_error("The TTS model did not generate audio.");

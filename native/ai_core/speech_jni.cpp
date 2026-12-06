@@ -1,7 +1,9 @@
+#include <android/log.h>
 #include <jni.h>
 
 #include <c-api.h>
 
+#include "hardware_probe.h"
 #include "streaming_asr.h"
 
 #include <array>
@@ -158,33 +160,67 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeRecognizeSenseVoice(
             language_hint.empty() ? "auto" : language_hint.c_str();
         config.model_config.sense_voice.use_itn = 1;
         config.model_config.tokens = tokens.c_str();
-        config.model_config.provider = "cpu";
         config.model_config.num_threads = 2;
         config.decoding_method = "greedy_search";
 
-        recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+        const auto nnapi = lingora::hw::probe_nnapi();
+        if (nnapi.has_npu_accelerator) {
+            config.model_config.provider = "nnapi";
+            recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+        }
+        bool using_nnapi = recognizer != nullptr;
+        if (recognizer == nullptr) {
+            config.model_config.provider = "cpu";
+            recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+        }
         if (recognizer == nullptr) {
             throw std::runtime_error("sherpa-onnx could not load the SenseVoice model.");
         }
-        stream = SherpaOnnxCreateOfflineStream(recognizer);
-        if (stream == nullptr) {
-            throw std::runtime_error("sherpa-onnx could not create an ASR stream.");
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            "LingoraSpeech",
+            "SenseVoice provider: %s",
+            using_nnapi ? "nnapi" : "cpu");
+        auto run_decode = [&](const SherpaOnnxOfflineRecognizer* active) -> std::string {
+            stream = SherpaOnnxCreateOfflineStream(active);
+            if (stream == nullptr) return {};
+            SherpaOnnxAcceptWaveformOffline(
+                stream,
+                16000,
+                samples.data(),
+                static_cast<int32_t>(samples.size()));
+            SherpaOnnxDecodeOfflineStream(active, stream);
+            result = SherpaOnnxGetOfflineStreamResult(stream);
+            std::string out;
+            if (result != nullptr && result->text != nullptr) {
+                out = result->text;
+            }
+            if (result != nullptr) {
+                SherpaOnnxDestroyOfflineRecognizerResult(result);
+                result = nullptr;
+            }
+            SherpaOnnxDestroyOfflineStream(stream);
+            stream = nullptr;
+            return out;
+        };
+        std::string transcript = run_decode(recognizer);
+        if (transcript.empty() && using_nnapi) {
+            __android_log_print(
+                ANDROID_LOG_WARN,
+                "LingoraSpeech",
+                "SenseVoice NNAPI returned empty transcript; retrying with CPU.");
+            SherpaOnnxDestroyOfflineRecognizer(recognizer);
+            recognizer = nullptr;
+            config.model_config.provider = "cpu";
+            recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+            if (recognizer == nullptr) {
+                throw std::runtime_error("sherpa-onnx could not load the SenseVoice model.");
+            }
+            transcript = run_decode(recognizer);
         }
-        SherpaOnnxAcceptWaveformOffline(
-            stream,
-            16000,
-            samples.data(),
-            static_cast<int32_t>(samples.size()));
-        SherpaOnnxDecodeOfflineStream(recognizer, stream);
-        result = SherpaOnnxGetOfflineStreamResult(stream);
-        if (result == nullptr || result->text == nullptr || result->text[0] == '\0') {
+        if (transcript.empty()) {
             throw std::runtime_error("The ASR model returned an empty transcript.");
         }
-        const std::string transcript(result->text);
-        SherpaOnnxDestroyOfflineRecognizerResult(result);
-        result = nullptr;
-        SherpaOnnxDestroyOfflineStream(stream);
-        stream = nullptr;
         SherpaOnnxDestroyOfflineRecognizer(recognizer);
         recognizer = nullptr;
         speech_error.clear();

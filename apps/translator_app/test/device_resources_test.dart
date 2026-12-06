@@ -140,4 +140,41 @@ void main() {
     expect(scheduler.activeTasks, 0);
     expect(scheduler.queuedTasks, 0);
   });
+
+  test('parses GPU and NPU capabilities and configures offload layers', () {
+    final profile = DeviceProfile.fromJson({
+      'architecture': 'arm64-v8a',
+      'cpuCores': 8,
+      'performanceCores': 4,
+      'hasGpu': true,
+      'hasNpu': true,
+      'gpuDevice': 'Adreno (TM) 750',
+      'npuDevice': 'qti-dsp',
+      'totalMemoryBytes': 12 * 1024 * 1024 * 1024,
+      'availableMemoryBytes': 6 * 1024 * 1024 * 1024,
+      'availableStorageBytes': 20 * 1024 * 1024 * 1024,
+      'batteryPercent': 90,
+      'charging': false,
+      'thermalStatus': 'nominal',
+      'osVersion': 'Android 16',
+      'inferenceBackends': ['cpu', 'llama.cpp', 'vulkan', 'nnapi', 'npu'],
+    });
+    expect(profile.gpuDevice, 'Adreno (TM) 750');
+    expect(profile.npuDevice, 'qti-dsp');
+    final balanced = DeviceResourceSnapshot.adapt(
+      profile,
+      PerformanceMode.automatic,
+    );
+    expect(balanced.allowGpuOffload, isTrue);
+    InferenceRuntimeConfiguration.configure(balanced);
+    expect(InferenceRuntimeConfiguration.gpuLayers, 99);
+
+    final saver = DeviceResourceSnapshot.adapt(
+      profile,
+      PerformanceMode.batterySaver,
+    );
+    expect(saver.allowGpuOffload, isFalse);
+    InferenceRuntimeConfiguration.configure(saver);
+    expect(InferenceRuntimeConfiguration.gpuLayers, 0);
+  });
 }

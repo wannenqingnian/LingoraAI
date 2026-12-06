@@ -5,13 +5,13 @@
 #include <llama.h>
 
 #if defined(__ANDROID__)
+#include "hardware_probe.h"
+#include <android/api-level.h>
 #include <android/log.h>
+#include <dlfcn.h>
+#include <jni.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
-
-#ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
-#include <dlfcn.h>
 #endif
 
 #ifdef LINGORA_MULTIMODAL_OCR
@@ -47,8 +47,12 @@ constexpr int batch_size = 512;
 
 struct RequestAborted final {};
 
+std::atomic<bool> gpu_offload_failed{false};
+bool hardware_gpu_available = false;
+std::string vulkan_gpu_name;
+
 void initialize_backend() {
-#ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
+#ifdef LINGORA_ANDROID_DYNAMIC_BACKENDS
     Dl_info library{};
     std::string directory;
     if (dladdr(reinterpret_cast<const void*>(&initialize_backend), &library) &&
@@ -56,6 +60,7 @@ void initialize_backend() {
         const std::string name(library.dli_fname);
         directory = name.substr(0, name.find_last_of('/') + 1);
     }
+#ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
     // Each backend checks the CPU features it needs before registration.
     const char* variants[] = {
         "android_armv9.2_2", "android_armv9.2_1", "android_armv8.6_1",
@@ -70,9 +75,59 @@ void initialize_backend() {
             break;
         }
     }
-    if (!ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) {
-        throw std::runtime_error("Could not load a compatible ARM CPU backend.");
+#else
+    if (!directory.empty()) {
+        const auto cpu_path = directory + "libggml-cpu.so";
+        if (ggml_backend_load(cpu_path.c_str())) {
+            __android_log_print(ANDROID_LOG_INFO, "LingoraEngine",
+                                "CPU backend loaded: libggml-cpu.so");
+        }
     }
+#endif
+    if (!ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) {
+        throw std::runtime_error("Could not load a compatible CPU backend.");
+    }
+#if defined(__ANDROID__) && defined(LINGORA_VULKAN_BACKEND)
+    if (android_get_device_api_level() >= 28 && !directory.empty()) {
+        const auto vk_path = directory + "libggml-vulkan.so";
+        if (ggml_backend_load(vk_path.c_str())) {
+            if (auto* gpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU)) {
+                const char* desc = ggml_backend_dev_description(gpu_dev);
+                const std::string name = desc ? desc : "";
+                if (!lingora::hw::is_software_gpu_description(name)) {
+                    vulkan_gpu_name = name;
+                    hardware_gpu_available = true;
+                    size_t free_bytes = 0;
+                    size_t total_bytes = 0;
+                    ggml_backend_dev_memory(gpu_dev, &free_bytes, &total_bytes);
+                    __android_log_print(
+                        ANDROID_LOG_INFO,
+                        "LingoraEngine",
+                        "Vulkan GPU backend: %s (free=%.0f MiB, total=%.0f MiB)",
+                        vulkan_gpu_name.c_str(),
+                        free_bytes / (1024.0 * 1024.0),
+                        total_bytes / (1024.0 * 1024.0));
+                } else {
+                    __android_log_print(
+                        ANDROID_LOG_INFO,
+                        "LingoraEngine",
+                        "Skipping software Vulkan device: %s",
+                        name.c_str());
+                }
+            } else {
+                __android_log_print(
+                    ANDROID_LOG_INFO,
+                    "LingoraEngine",
+                    "libggml-vulkan.so loaded, but no hardware Vulkan GPU device found.");
+            }
+        } else {
+            __android_log_print(
+                ANDROID_LOG_WARN,
+                "LingoraEngine",
+                "Could not load libggml-vulkan.so; continuing with CPU backend.");
+        }
+    }
+#endif
 #endif
     llama_backend_init();
 }
@@ -231,7 +286,11 @@ void* load_session(
         const auto threads = std::clamp(requested_threads, 1, 32);
 #endif
         const auto context_length = std::clamp(requested_context, 512, 4096);
-        const auto gpu_layers = std::max(0, requested_gpu_layers);
+        int32_t gpu_layers =
+            (requested_gpu_layers > 0 && hardware_gpu_available &&
+             !gpu_offload_failed.load(std::memory_order_acquire))
+                ? std::max(0, requested_gpu_layers)
+                : 0;
 #if defined(__ANDROID__)
         struct stat file_info{};
         if (reusable && stat(path, &file_info) == 0) {
@@ -247,9 +306,9 @@ void* load_session(
                 std::swap(session->lease.owned, idle_session->lease.owned);
                 idle_session->active_request_id.store(0, std::memory_order_release);
                 __android_log_print(ANDROID_LOG_INFO, "LingoraEngine",
-                                    "Model session reused in %.1f ms (threads=%d, ctx=%d)",
+                                    "Model session reused in %.1f ms (threads=%d, ctx=%d, gpu_layers=%d)",
                                     (ggml_time_us() - load_started) / 1000.0,
-                                    threads, context_length);
+                                    threads, context_length, gpu_layers);
                 return idle_session.release();
             }
             idle_session.reset();
@@ -259,22 +318,54 @@ void* load_session(
 #else
         (void) reusable;
 #endif
-        auto model_params = llama_model_default_params();
-        model_params.n_gpu_layers = gpu_layers;
-        session->model.reset(llama_model_load_from_file(path, model_params));
-        if (!session->model) throw std::runtime_error("Could not load the GGUF model.");
-        session->vocab = llama_model_get_vocab(session->model.get());
-        auto params = llama_context_default_params();
-        params.n_ctx = context_length;
-        params.n_batch = batch_size;
-        params.n_ubatch = batch_size;
-        params.n_threads = threads;
-        params.n_threads_batch = threads;
-        params.abort_callback = session_aborted;
-        params.abort_callback_data = session.get();
-        session->context_size = context_length;
-        session->context.reset(llama_init_from_model(session->model.get(), params));
-        if (!session->context) throw std::runtime_error("Could not allocate the inference context.");
+        auto open_with_gpu_layers = [&](int32_t active_gpu_layers) -> bool {
+            session->context.reset();
+            session->model.reset();
+            auto model_params = llama_model_default_params();
+            model_params.n_gpu_layers = active_gpu_layers;
+            session->model.reset(llama_model_load_from_file(path, model_params));
+            if (!session->model) return false;
+            session->vocab = llama_model_get_vocab(session->model.get());
+            auto params = llama_context_default_params();
+            params.n_ctx = context_length;
+            params.n_batch = batch_size;
+            params.n_ubatch = batch_size;
+            params.n_threads = threads;
+            params.n_threads_batch = threads;
+            params.abort_callback = session_aborted;
+            params.abort_callback_data = session.get();
+            session->context_size = context_length;
+            session->context.reset(llama_init_from_model(session->model.get(), params));
+            return static_cast<bool>(session->context);
+        };
+
+        if (!open_with_gpu_layers(gpu_layers)) {
+            if (gpu_layers > 0) {
+#if defined(__ANDROID__)
+                __android_log_print(
+                    ANDROID_LOG_WARN,
+                    "LingoraEngine",
+                    "GPU offload failed (gpu_layers=%d); falling back to CPU.",
+                    gpu_layers);
+#endif
+                gpu_offload_failed.store(true, std::memory_order_release);
+                gpu_layers = 0;
+#if defined(__ANDROID__)
+                session->gpu_layers = 0;
+#endif
+                if (!open_with_gpu_layers(0)) {
+                    throw std::runtime_error(
+                        session->model
+                            ? "Could not allocate the inference context."
+                            : "Could not load the GGUF model.");
+                }
+            } else {
+                throw std::runtime_error(
+                    session->model
+                        ? "Could not allocate the inference context."
+                        : "Could not load the GGUF model.");
+            }
+        }
         if (auto* cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) {
             if (auto* cpu_reg = ggml_backend_dev_backend_reg(cpu_dev)) {
                 using threadpool_new_t = ggml_threadpool_t (*)(struct ggml_threadpool_params*);
@@ -570,6 +661,39 @@ extern "C" LINGORA_EXPORT void lingora_drop_idle_translation() {
     std::lock_guard<std::mutex> lock(idle_mutex);
     idle_session.reset();
 }
+
+extern "C" LINGORA_EXPORT const char* lingora_gpu_device_name() {
+    try {
+        std::call_once(initialization, initialize_backend);
+        return vulkan_gpu_name.c_str();
+    } catch (const std::exception&) {
+        return "";
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeHardwareReport(
+    JNIEnv* env,
+    jobject) {
+    bool has_vulkan_gpu = false;
+    std::string gpu_name;
+    try {
+        std::call_once(initialization, initialize_backend);
+        has_vulkan_gpu = hardware_gpu_available;
+        gpu_name = vulkan_gpu_name;
+    } catch (const std::exception&) {
+        has_vulkan_gpu = false;
+        gpu_name.clear();
+    }
+    const auto nnapi = lingora::hw::probe_nnapi();
+    const std::string json =
+        std::string("{\"hasVulkanGpu\":") + (has_vulkan_gpu ? "true" : "false") +
+        ",\"vulkanGpu\":\"" + lingora::hw::json_escape_ascii(gpu_name) + "\"" +
+        ",\"hasNnapi\":" + (nnapi.has_ort_nnapi ? "true" : "false") +
+        ",\"hasNpuAccelerator\":" + (nnapi.has_npu_accelerator ? "true" : "false") +
+        ",\"npuDevice\":\"" + lingora::hw::json_escape_ascii(nnapi.npu_devices) + "\"}";
+    return env->NewStringUTF(json.c_str());
+}
 #endif
 
 #ifdef LINGORA_MULTIMODAL_OCR
@@ -602,28 +726,61 @@ extern "C" LINGORA_EXPORT void* lingora_ocr_load(
         lingora_drop_idle_translation();
 #endif
 
-        auto model_params = llama_model_default_params();
-        model_params.n_gpu_layers = 0;
-        session->model.reset(llama_model_load_from_file(model, model_params));
-        if (!session->model) throw std::runtime_error("Could not load the OCR GGUF model.");
+        const bool try_gpu =
+            hardware_gpu_available && !gpu_offload_failed.load(std::memory_order_acquire);
+        auto open_vision = [&](bool use_gpu) -> bool {
+            session->vision.reset();
+            session->context.reset();
+            session->model.reset();
+            auto model_params = llama_model_default_params();
+            model_params.n_gpu_layers = use_gpu ? 99 : 0;
+            session->model.reset(llama_model_load_from_file(model, model_params));
+            if (!session->model) return false;
 
-        auto context_params = llama_context_default_params();
-        context_params.n_ctx = ocr_context;
-        context_params.n_batch = ocr_batch;
-        context_params.n_ubatch = ocr_batch;
-        context_params.n_threads = std::clamp(threads, 1, 8);
-        context_params.n_threads_batch = context_params.n_threads;
-        session->context.reset(llama_init_from_model(session->model.get(), context_params));
-        if (!session->context) throw std::runtime_error("Could not allocate the OCR context.");
+            auto context_params = llama_context_default_params();
+            context_params.n_ctx = ocr_context;
+            context_params.n_batch = ocr_batch;
+            context_params.n_ubatch = ocr_batch;
+            context_params.n_threads = std::clamp(threads, 1, 8);
+            context_params.n_threads_batch = context_params.n_threads;
+            session->context.reset(llama_init_from_model(session->model.get(), context_params));
+            if (!session->context) return false;
 
-        auto vision_params = mtmd_context_params_default();
-        vision_params.use_gpu = false;
-        vision_params.n_threads = context_params.n_threads;
-        vision_params.warmup = false;
-        vision_params.image_max_tokens = ocr_batch;
-        session->vision.reset(mtmd_init_from_file(projector, session->model.get(), vision_params));
-        if (!session->vision || !mtmd_support_vision(session->vision.get())) {
-            throw std::runtime_error("Could not load the OCR vision projector.");
+            auto vision_params = mtmd_context_params_default();
+            vision_params.use_gpu = use_gpu;
+            vision_params.n_threads = context_params.n_threads;
+            vision_params.warmup = false;
+            vision_params.image_max_tokens = ocr_batch;
+            session->vision.reset(
+                mtmd_init_from_file(projector, session->model.get(), vision_params));
+            return session->vision && mtmd_support_vision(session->vision.get());
+        };
+
+        if (!open_vision(try_gpu)) {
+            if (try_gpu) {
+#if defined(__ANDROID__)
+                __android_log_print(
+                    ANDROID_LOG_WARN,
+                    "LingoraEngine",
+                    "Multimodal OCR GPU offload failed; falling back to CPU.");
+#endif
+                gpu_offload_failed.store(true, std::memory_order_release);
+                if (!open_vision(false)) {
+                    throw std::runtime_error(
+                        !session->model
+                            ? "Could not load the OCR GGUF model."
+                            : !session->context
+                                  ? "Could not allocate the OCR context."
+                                  : "Could not load the OCR vision projector.");
+                }
+            } else {
+                throw std::runtime_error(
+                    !session->model
+                        ? "Could not load the OCR GGUF model."
+                        : !session->context
+                              ? "Could not allocate the OCR context."
+                              : "Could not load the OCR vision projector.");
+            }
         }
         return session.release();
     } catch (const std::exception& error) {

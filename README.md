@@ -10,6 +10,7 @@ APK 不内置模型权重。GGUF、ONNX、词典和音色均由用户在应用�
 
 ```powershell
 pwsh -File scripts/build/setup-llama.ps1
+pwsh -File scripts/build/setup-vulkan.ps1
 $sherpaHeader = '.tool-cache/sherpa-2.0.3/c-api.h'
 New-Item -ItemType Directory -Force (Split-Path $sherpaHeader) | Out-Null
 Invoke-WebRequest 'https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.3/sherpa-onnx/c-api/c-api.h' -OutFile $sherpaHeader
@@ -41,8 +42,8 @@ Android 应用可在设备上合成朗读。中文使用 AISHELL-3，英文可�
 
 | 架构 | 文件 | 大小 | SHA-256 |
 | --- | --- | --- | --- |
-| x86_64 | `artifacts/android/lingora-android-x64-release-final.apk` | 70,216,311 字节 | `48C334C2D4C17AA8A556926110EEEDE1A108000E649227B589E5054A5B6F8BAD` |
-| ARM64 | `artifacts/android/lingora-android-arm64-release-final.apk` | 69,854,164 字节 | `38B0DA24E0DBA4F7F5B7A5DE77F8362BFD65CEFA012ACBCFE29A242CC2DB4B74` |
+| x86_64 | `artifacts/android/lingora-android-x64-release-final.apk` | 92,761,114 字节 | `CB8817CE166823312017CC8B4A72B262EBB421F0B7BFDBE6B13B002841217B7D` |
+| ARM64 | `artifacts/android/lingora-android-arm64-release-final.apk` | 91,464,737 字节 | `8529EEA0AFE4B75420A86E725DA8E41596BE0EC6D0F272DEAF92C11303279D13` |
 
 两个验收包均为 AOT 构建，使用 Android Debug 证书签名，通过 APK v2 签名和 `zipalign -c -p 4` 检查。模型权重由用户按需下载或导入。
 

@@ -96,6 +96,8 @@ class MainActivity : FlutterActivity() {
 
     private external fun nativeTtsError(): String
 
+    private external fun nativeHardwareReport(): String
+
     companion object {
         init {
             System.loadLibrary("lingora_ai")
@@ -376,12 +378,39 @@ class MainActivity : FlutterActivity() {
         }
         val glVersion =
             activityManager.deviceConfigurationInfo.glEsVersion.orEmpty()
+        var hasVulkanGpu = false
+        var vulkanGpu = ""
+        var hasNnapi = false
+        var hasNpuAccelerator = false
+        var npuDevice = ""
+        try {
+            val report = org.json.JSONObject(nativeHardwareReport())
+            hasVulkanGpu = report.optBoolean("hasVulkanGpu", false)
+            vulkanGpu = report.optString("vulkanGpu", "")
+            hasNnapi = report.optBoolean("hasNnapi", false)
+            hasNpuAccelerator = report.optBoolean("hasNpuAccelerator", false)
+            npuDevice = report.optString("npuDevice", "")
+        } catch (_: Exception) {
+            // Fall back cleanly if the native probe is unavailable.
+        }
+        val backends = mutableListOf(
+            "cpu",
+            "llama.cpp",
+            "ggml",
+            "onnxruntime",
+            "sherpa-onnx",
+        )
+        if (hasVulkanGpu) backends.add("vulkan")
+        if (hasNnapi) backends.add("nnapi")
+        if (hasNpuAccelerator) backends.add("npu")
         return hashMapOf(
             "architecture" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
             "cpuCores" to Runtime.getRuntime().availableProcessors(),
             "performanceCores" to detectPerformanceCoreCount(),
-            "hasGpu" to (glVersion.isNotEmpty() && glVersion != "0.0"),
-            "hasNpu" to false,
+            "hasGpu" to (hasVulkanGpu || (glVersion.isNotEmpty() && glVersion != "0.0")),
+            "hasNpu" to hasNpuAccelerator,
+            "gpuDevice" to vulkanGpu,
+            "npuDevice" to npuDevice,
             "totalMemoryBytes" to memory.totalMem,
             "availableMemoryBytes" to memory.availMem,
             "availableStorageBytes" to storage.availableBytes,
@@ -389,13 +418,7 @@ class MainActivity : FlutterActivity() {
             "charging" to charging,
             "thermalStatus" to thermal,
             "osVersion" to "Android ${Build.VERSION.RELEASE}",
-            "inferenceBackends" to listOf(
-                "cpu",
-                "llama.cpp",
-                "ggml",
-                "onnxruntime",
-                "sherpa-onnx",
-            ),
+            "inferenceBackends" to backends,
         )
     }
 

@@ -33,6 +33,8 @@ class DeviceProfile {
     this.performanceCores = 0,
     required this.hasGpu,
     required this.hasNpu,
+    this.gpuDevice = '',
+    this.npuDevice = '',
     required this.totalMemoryBytes,
     required this.availableMemoryBytes,
     required this.availableStorageBytes,
@@ -48,6 +50,8 @@ class DeviceProfile {
   final int performanceCores;
   final bool hasGpu;
   final bool hasNpu;
+  final String gpuDevice;
+  final String npuDevice;
   final int totalMemoryBytes;
   final int availableMemoryBytes;
   final int availableStorageBytes;
@@ -63,6 +67,8 @@ class DeviceProfile {
     performanceCores: (json['performanceCores'] as int?) ?? 0,
     hasGpu: json['hasGpu'] as bool,
     hasNpu: json['hasNpu'] as bool,
+    gpuDevice: (json['gpuDevice'] as String?) ?? '',
+    npuDevice: (json['npuDevice'] as String?) ?? '',
     totalMemoryBytes: json['totalMemoryBytes'] as int,
     availableMemoryBytes: json['availableMemoryBytes'] as int,
     availableStorageBytes: json['availableStorageBytes'] as int,
@@ -148,16 +154,22 @@ class DeviceResourceSnapshot {
         : 3.0;
     final audioBuffer = lowBattery ? 1600 : (thermalHot ? 1200 : 800);
     final concurrency = constrained || memoryGiB < 6 ? 1 : 2;
+    final allowGpuOffload =
+        device.hasGpu && mode != PerformanceMode.batterySaver;
+    final hasVulkan = device.inferenceBackends.contains('vulkan');
+    final hasNnapi = device.inferenceBackends.contains('nnapi');
     final reason = thermalHot
         ? '设备温度较高，已降低线程和识别频率。'
         : lowBattery
         ? '电量较低且未充电，已进入节能推理。'
+        : allowGpuOffload && (hasVulkan || device.hasNpu || hasNnapi)
+        ? '已开启硬件加速与自适应调度。'
         : '已根据 CPU 与内存能力选择推理参数。';
     return DeviceResourceSnapshot(
       mode: mode,
       inferenceThreads: threads,
       contextLength: contextLength,
-      allowGpuOffload: device.hasGpu && mode != PerformanceMode.batterySaver,
+      allowGpuOffload: allowGpuOffload,
       ocrFramesPerSecond: fps,
       audioBufferMillis: audioBuffer,
       maximumConcurrentTasks: concurrency,

@@ -871,6 +871,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                 '${UiText.translateCurrent(_hardwareLabels['fps']!)}',
                               ),
                               const SizedBox(height: 4),
+                              Text(_hardwareAccelerationSummary(device, resources)),
+                              const SizedBox(height: 4),
                               Text(resources.explanation),
                             ],
                           ),
@@ -887,7 +889,15 @@ class _SettingsPageState extends State<SettingsPage> {
                           leading: const Icon(Icons.memory),
                           title: Text(widget.modelName),
                           subtitle: Text(
-                            widget.modelInstalled ? '已安装 · llama.cpp' : '未安装',
+                            widget.modelInstalled
+                                ? (resources?.allowGpuOffload == true &&
+                                          device?.inferenceBackends.contains(
+                                                'vulkan',
+                                              ) ==
+                                              true
+                                      ? '已安装 · Vulkan GPU'
+                                      : '已安装 · llama.cpp')
+                                : '未安装',
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: widget.onOpenModelCenter,
@@ -1100,6 +1110,31 @@ class _SettingsPageState extends State<SettingsPage> {
               voice: value ?? 'default',
             )),
     );
+  }
+
+  String _hardwareAccelerationSummary(
+    DeviceProfile device,
+    DeviceResourceSnapshot resources,
+  ) {
+    final hasVulkan = device.inferenceBackends.contains('vulkan');
+    final hasNnapi = device.inferenceBackends.contains('nnapi');
+    final gpuText = !device.hasGpu
+        ? 'GPU 未检测到'
+        : !resources.allowGpuOffload
+        ? 'GPU 已暂停（省电模式）'
+        : hasVulkan
+        ? device.gpuDevice.isNotEmpty
+              ? 'GPU: Vulkan (${device.gpuDevice})'
+              : 'GPU: Vulkan 已启用'
+        : 'GPU: CPU 兼容回退';
+    final npuText = device.hasNpu
+        ? device.npuDevice.isNotEmpty
+              ? 'NPU: NNAPI (${device.npuDevice})'
+              : 'NPU: NNAPI 已启用'
+        : hasNnapi
+        ? 'NPU/NNAPI: 自适应支持'
+        : 'NPU: 未检测到';
+    return '$gpuText · $npuText';
   }
 
   Widget _resource(

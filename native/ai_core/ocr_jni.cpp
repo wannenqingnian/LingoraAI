@@ -3,10 +3,14 @@
 #endif
 #include "../../third_party/llama.cpp/vendor/stb/stb_image.h"
 
+#include "hardware_probe.h"
 #include <onnxruntime/core/session/onnxruntime_c_api.h>
 
+#include <dlfcn.h>
 #include <jni.h>
+#include <android/api-level.h>
 #include <android/log.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <array>
@@ -16,6 +20,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -216,28 +221,31 @@ struct RunResult {
 
 class OnnxModel {
 public:
-    explicit OnnxModel(const std::string& path) {
+    explicit OnnxModel(const std::string& path) : path_(path) {
         const auto* api = ort_api();
         OrtEnv* raw_env = nullptr;
         require_status(api, api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "lingora", &raw_env),
                        "Could not create the ONNX Runtime environment");
         env_.reset(raw_env);
 
-        OrtSessionOptions* raw_options = nullptr;
-        require_status(api, api->CreateSessionOptions(&raw_options),
-                       "Could not create ONNX Runtime options");
-        options_.reset(raw_options);
-        require_status(api, api->SetIntraOpNumThreads(options_.get(), 2),
-                       "Could not set ONNX Runtime threads");
-        require_status(api, api->SetSessionGraphOptimizationLevel(
-                                options_.get(), ORT_ENABLE_ALL),
-                       "Could not enable ONNX graph optimization");
-
-        OrtSession* raw_session = nullptr;
-        require_status(api, api->CreateSession(env_.get(), path.c_str(), options_.get(),
-                                               &raw_session),
-                       "Could not load an OCR model");
-        session_.reset(raw_session);
+        bool loaded = false;
+        const auto nnapi = lingora::hw::probe_nnapi();
+        const int api_level = android_get_device_api_level();
+        const bool can_try_nnapi =
+            nnapi.has_ort_nnapi &&
+            (api_level < 29 || nnapi.has_npu_accelerator || nnapi.has_nnapi_gpu);
+        if (can_try_nnapi) {
+            loaded = try_create_session(true);
+        }
+        if (!loaded) {
+            create_cpu_session();
+        }
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            "LingoraOcr",
+            "OCR session ready (%s): %s",
+            using_nnapi_ ? "nnapi-fp16" : "cpu",
+            path_.c_str());
 
         OrtAllocator* allocator = nullptr;
         require_status(api, api->GetAllocatorWithDefaultOptions(&allocator),
@@ -261,6 +269,23 @@ public:
     }
 
     RunResult run(std::vector<float>& input, const std::vector<int64_t>& shape) {
+        std::lock_guard<std::mutex> lock(run_mutex_);
+        try {
+            return run_locked(input, shape);
+        } catch (const std::exception& error) {
+            if (!using_nnapi_) throw;
+            __android_log_print(
+                ANDROID_LOG_WARN,
+                "LingoraOcr",
+                "NNAPI execution failed (%s); falling back to CPU for %s",
+                error.what(),
+                path_.c_str());
+            create_cpu_session();
+            return run_locked(input, shape);
+        }
+    }
+
+    RunResult run_locked(std::vector<float>& input, const std::vector<int64_t>& shape) {
         const auto* api = ort_api();
         OrtMemoryInfo* raw_memory = nullptr;
         require_status(api, api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault,
@@ -371,9 +396,128 @@ private:
     OrtSessionPtr session_{nullptr, [](OrtSession* value) {
         if (value != nullptr) ort_api()->ReleaseSession(value);
     }};
+    std::string path_;
     std::string input_name_;
     std::string output_name_;
+    bool using_nnapi_ = false;
+    std::mutex run_mutex_;
+
+    bool try_create_session(bool enable_nnapi) {
+        const auto* api = ort_api();
+        OrtSessionOptions* raw_options = nullptr;
+        OrtStatus* opt_status = api->CreateSessionOptions(&raw_options);
+        if (opt_status != nullptr) {
+            api->ReleaseStatus(opt_status);
+            return false;
+        }
+        OrtSessionOptionsPtr opts(raw_options, [api](OrtSessionOptions* value) {
+            if (value != nullptr) api->ReleaseSessionOptions(value);
+        });
+        if (OrtStatus* s = api->SetIntraOpNumThreads(opts.get(), 2)) {
+            api->ReleaseStatus(s);
+            return false;
+        }
+        if (OrtStatus* s = api->SetSessionGraphOptimizationLevel(opts.get(), ORT_ENABLE_ALL)) {
+            api->ReleaseStatus(s);
+            return false;
+        }
+        if (enable_nnapi) {
+            using AppendNnapiFn = OrtStatus* (*)(OrtSessionOptions*, uint32_t);
+            auto* append_nnapi = reinterpret_cast<AppendNnapiFn>(
+                dlsym(RTLD_DEFAULT, "OrtSessionOptionsAppendExecutionProvider_Nnapi"));
+            if (!append_nnapi) {
+                if (void* ort = dlopen("libonnxruntime.so", RTLD_LAZY | RTLD_NOLOAD)) {
+                    append_nnapi = reinterpret_cast<AppendNnapiFn>(
+                        dlsym(ort, "OrtSessionOptionsAppendExecutionProvider_Nnapi"));
+                }
+            }
+            if (!append_nnapi) return false;
+            const uint32_t flags =
+                lingora::hw::kOrtNnapiFlagUseFp16 | lingora::hw::kOrtNnapiFlagCpuDisabled;
+            if (OrtStatus* s = append_nnapi(opts.get(), flags)) {
+                api->ReleaseStatus(s);
+                return false;
+            }
+        }
+        OrtSession* raw_session = nullptr;
+        OrtStatus* create_status =
+            api->CreateSession(env_.get(), path_.c_str(), opts.get(), &raw_session);
+        if (create_status != nullptr) {
+            __android_log_print(
+                ANDROID_LOG_INFO,
+                "LingoraOcr",
+                "NNAPI session unavailable for %s (%s); trying CPU.",
+                path_.c_str(),
+                api->GetErrorMessage(create_status));
+            api->ReleaseStatus(create_status);
+            return false;
+        }
+        options_ = std::move(opts);
+        session_.reset(raw_session);
+        using_nnapi_ = enable_nnapi;
+        return true;
+    }
+
+    void create_cpu_session() {
+        const auto* api = ort_api();
+        OrtSessionOptions* raw_options = nullptr;
+        require_status(api, api->CreateSessionOptions(&raw_options),
+                       "Could not create ONNX Runtime options");
+        options_.reset(raw_options);
+        require_status(api, api->SetIntraOpNumThreads(options_.get(), 2),
+                       "Could not set ONNX Runtime threads");
+        require_status(api, api->SetSessionGraphOptimizationLevel(
+                                options_.get(), ORT_ENABLE_ALL),
+                       "Could not enable ONNX graph optimization");
+        OrtSession* raw_session = nullptr;
+        require_status(api, api->CreateSession(env_.get(), path_.c_str(), options_.get(),
+                                               &raw_session),
+                       "Could not load an OCR model");
+        session_.reset(raw_session);
+        using_nnapi_ = false;
+    }
 };
+
+struct CachedOcrModelEntry {
+    std::string path;
+    int64_t size = -1;
+    int64_t mtime_sec = -1;
+    int64_t mtime_nsec = -1;
+    std::shared_ptr<OnnxModel> model;
+};
+
+std::shared_ptr<OnnxModel> cached_ocr_model(const std::string& path) {
+    static std::mutex cache_mutex;
+    static std::deque<CachedOcrModelEntry> cache;
+    struct stat file_info{};
+    const int stat_ok = stat(path.c_str(), &file_info);
+    const int64_t size = stat_ok == 0 ? static_cast<int64_t>(file_info.st_size) : -1;
+    const int64_t mtime_sec = stat_ok == 0 ? static_cast<int64_t>(file_info.st_mtim.tv_sec) : -1;
+    const int64_t mtime_nsec = stat_ok == 0 ? static_cast<int64_t>(file_info.st_mtim.tv_nsec) : -1;
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        for (const auto& entry : cache) {
+            if (entry.path == path && entry.size == size &&
+                entry.mtime_sec == mtime_sec && entry.mtime_nsec == mtime_nsec) {
+                return entry.model;
+            }
+        }
+    }
+    auto model = std::make_shared<OnnxModel>(path);
+    std::lock_guard<std::mutex> lock(cache_mutex);
+    for (auto it = cache.begin(); it != cache.end();) {
+        if (it->path == path) {
+            it = cache.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    cache.push_back({path, size, mtime_sec, mtime_nsec, model});
+    while (cache.size() > 3) {
+        cache.pop_front();
+    }
+    return model;
+}
 
 std::vector<Box> detect_boxes(const std::string& model_path, const RgbImage& source) {
     const int shortest = std::min(source.width, source.height);
@@ -384,8 +528,8 @@ std::vector<Box> detect_boxes(const std::string& model_path, const RgbImage& sou
         std::max(32, static_cast<int>(std::round(source.height * ratio / 32.0f)) * 32);
     const auto resized = resize_image(source, resized_width, resized_height);
     auto input = normalized_chw(resized);
-    OnnxModel detector(model_path);
-    auto output = detector.run(input, {1, 3, resized_height, resized_width});
+    const auto detector = cached_ocr_model(model_path);
+    auto output = detector->run(input, {1, 3, resized_height, resized_width});
     if (output.shape.size() != 4 || output.shape[1] < 1 ||
         output.shape[2] != resized_height || output.shape[3] != resized_width) {
         throw std::runtime_error("The detector returned an unsupported output shape.");
@@ -555,8 +699,8 @@ bool needs_rotation(
     if (classifier_path.empty()) return false;
     const auto normalized_image = resize_image(crop, 192, 48);
     auto input = normalized_chw(normalized_image);
-    OnnxModel classifier(classifier_path);
-    auto output = classifier.run(input, {1, 3, 48, 192});
+    const auto classifier = cached_ocr_model(classifier_path);
+    auto output = classifier->run(input, {1, 3, 48, 192});
     if (output.values.size() < 2) {
         throw std::runtime_error("The OCR orientation classifier returned a bad shape.");
     }
@@ -679,8 +823,8 @@ std::string recognize(
     }
     const auto image = decode_image(image_path);
     const auto boxes = detect_boxes(detector_path, image);
-    OnnxModel recognizer(recognizer_path);
-    const auto characters = recognizer.character_map();
+    const auto recognizer = cached_ocr_model(recognizer_path);
+    const auto characters = recognizer->character_map();
     std::vector<Detection> detections;
     for (auto box : boxes) {
         float actual_width =
@@ -703,7 +847,7 @@ std::string recognize(
             crop = perspective_crop(image, box, target_width);
         }
         auto input = normalized_chw(crop);
-        auto output = recognizer.run(input, {1, 3, 48, target_width});
+        auto output = recognizer->run(input, {1, 3, 48, target_width});
         float text_confidence = 0;
         auto text = decode_recognition(output, characters, &text_confidence);
         if (text.empty() || text_confidence < 0.15f) continue;
