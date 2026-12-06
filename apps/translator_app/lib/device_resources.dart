@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -22,7 +23,22 @@ abstract final class InferenceRuntimeConfiguration {
     warmTranslationBudgetBytes = resources.mode == PerformanceMode.batterySaver
         ? 0
         : resources.recommendedMemoryBudgetBytes;
+    _syncNativeExperimentalGpu(gpuLayers > 0);
     InferenceRuntime.configure(resources);
+  }
+
+  static void _syncNativeExperimentalGpu(bool enabled) {
+    if (!Platform.isAndroid) return;
+    try {
+      final lib = DynamicLibrary.open('liblingora_ai.so');
+      if (lib.providesSymbol('lingora_set_experimental_gpu_enabled')) {
+        lib.lookupFunction<Void Function(Int32), void Function(int)>(
+          'lingora_set_experimental_gpu_enabled',
+        )(enabled ? 1 : 0);
+      }
+    } on Object {
+      // Host tests run without liblingora_ai.so.
+    }
   }
 }
 
@@ -109,8 +125,9 @@ class DeviceResourceSnapshot {
 
   factory DeviceResourceSnapshot.adapt(
     DeviceProfile device,
-    PerformanceMode requested,
-  ) {
+    PerformanceMode requested, {
+    bool experimentalGpu = false,
+  }) {
     final mode = requested == PerformanceMode.automatic
         ? _automaticMode(device)
         : requested;
@@ -155,15 +172,17 @@ class DeviceResourceSnapshot {
     final audioBuffer = lowBattery ? 1600 : (thermalHot ? 1200 : 800);
     final concurrency = constrained || memoryGiB < 6 ? 1 : 2;
     final allowGpuOffload =
-        device.hasGpu && mode != PerformanceMode.batterySaver;
+        experimentalGpu && device.hasGpu && mode != PerformanceMode.batterySaver;
     final hasVulkan = device.inferenceBackends.contains('vulkan');
     final hasNnapi = device.inferenceBackends.contains('nnapi');
     final reason = thermalHot
         ? '设备温度较高，已降低线程和识别频率。'
         : lowBattery
         ? '电量较低且未充电，已进入节能推理。'
-        : allowGpuOffload && (hasVulkan || device.hasNpu || hasNnapi)
-        ? '已开启硬件加速与自适应调度。'
+        : allowGpuOffload && hasVulkan
+        ? '已开启实验性 Vulkan GPU 加速与自适应调度。'
+        : device.hasNpu || hasNnapi
+        ? '文本翻译使用 CPU 大核调度，语音与识图优先使用 NPU/NNAPI。'
         : '已根据 CPU 与内存能力选择推理参数。';
     return DeviceResourceSnapshot(
       mode: mode,

@@ -48,18 +48,84 @@ constexpr int batch_size = 512;
 struct RequestAborted final {};
 
 std::atomic<bool> gpu_offload_failed{false};
+std::atomic<bool> experimental_gpu_enabled{false};
+std::once_flag vulkan_probe_once;
+std::once_flag vulkan_load_once;
 bool hardware_gpu_available = false;
+bool vulkan_backend_loaded = false;
 std::string vulkan_gpu_name;
+
+#ifdef LINGORA_ANDROID_DYNAMIC_BACKENDS
+std::string backend_directory() {
+    Dl_info library{};
+    if (dladdr(reinterpret_cast<const void*>(&backend_directory), &library) &&
+        library.dli_fname) {
+        const std::string name(library.dli_fname);
+        return name.substr(0, name.find_last_of('/') + 1);
+    }
+    return {};
+}
+#endif
+
+void probe_vulkan_hardware() {
+#if defined(__ANDROID__) && defined(LINGORA_ANDROID_DYNAMIC_BACKENDS) && defined(LINGORA_VULKAN_BACKEND)
+    std::call_once(vulkan_probe_once, []() {
+        const auto directory = backend_directory();
+        if (directory.empty()) return;
+        const auto probed = lingora::hw::probe_vulkan_gpu(directory + "libggml-vulkan.so");
+        hardware_gpu_available = probed.available;
+        vulkan_gpu_name = probed.device_name;
+    });
+#endif
+}
+
+bool ensure_vulkan_backend_loaded() {
+    probe_vulkan_hardware();
+    if (!hardware_gpu_available) return false;
+#if defined(__ANDROID__) && defined(LINGORA_ANDROID_DYNAMIC_BACKENDS) && defined(LINGORA_VULKAN_BACKEND)
+    std::call_once(vulkan_load_once, []() {
+        const auto directory = backend_directory();
+        if (directory.empty() || android_get_device_api_level() < 28) return;
+        const auto vk_path = directory + "libggml-vulkan.so";
+        if (!ggml_backend_load(vk_path.c_str())) {
+            __android_log_print(
+                ANDROID_LOG_WARN,
+                "LingoraEngine",
+                "Could not load libggml-vulkan.so; continuing with CPU backend.");
+            return;
+        }
+        if (auto* gpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU)) {
+            const char* desc = ggml_backend_dev_description(gpu_dev);
+            const std::string name = desc ? desc : "";
+            if (!lingora::hw::is_software_gpu_description(name)) {
+                vulkan_gpu_name = name;
+                vulkan_backend_loaded = true;
+                size_t free_bytes = 0;
+                size_t total_bytes = 0;
+                ggml_backend_dev_memory(gpu_dev, &free_bytes, &total_bytes);
+                __android_log_print(
+                    ANDROID_LOG_INFO,
+                    "LingoraEngine",
+                    "Vulkan GPU backend: %s (free=%.0f MiB, total=%.0f MiB)",
+                    vulkan_gpu_name.c_str(),
+                    free_bytes / (1024.0 * 1024.0),
+                    total_bytes / (1024.0 * 1024.0));
+            } else {
+                __android_log_print(
+                    ANDROID_LOG_INFO,
+                    "LingoraEngine",
+                    "Skipping software Vulkan device: %s",
+                    name.c_str());
+            }
+        }
+    });
+#endif
+    return vulkan_backend_loaded;
+}
 
 void initialize_backend() {
 #ifdef LINGORA_ANDROID_DYNAMIC_BACKENDS
-    Dl_info library{};
-    std::string directory;
-    if (dladdr(reinterpret_cast<const void*>(&initialize_backend), &library) &&
-        library.dli_fname) {
-        const std::string name(library.dli_fname);
-        directory = name.substr(0, name.find_last_of('/') + 1);
-    }
+    const auto directory = backend_directory();
 #ifdef LINGORA_ANDROID_ARM_CPU_VARIANTS
     // Each backend checks the CPU features it needs before registration.
     const char* variants[] = {
@@ -87,47 +153,6 @@ void initialize_backend() {
     if (!ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) {
         throw std::runtime_error("Could not load a compatible CPU backend.");
     }
-#if defined(__ANDROID__) && defined(LINGORA_VULKAN_BACKEND)
-    if (android_get_device_api_level() >= 28 && !directory.empty()) {
-        const auto vk_path = directory + "libggml-vulkan.so";
-        if (ggml_backend_load(vk_path.c_str())) {
-            if (auto* gpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU)) {
-                const char* desc = ggml_backend_dev_description(gpu_dev);
-                const std::string name = desc ? desc : "";
-                if (!lingora::hw::is_software_gpu_description(name)) {
-                    vulkan_gpu_name = name;
-                    hardware_gpu_available = true;
-                    size_t free_bytes = 0;
-                    size_t total_bytes = 0;
-                    ggml_backend_dev_memory(gpu_dev, &free_bytes, &total_bytes);
-                    __android_log_print(
-                        ANDROID_LOG_INFO,
-                        "LingoraEngine",
-                        "Vulkan GPU backend: %s (free=%.0f MiB, total=%.0f MiB)",
-                        vulkan_gpu_name.c_str(),
-                        free_bytes / (1024.0 * 1024.0),
-                        total_bytes / (1024.0 * 1024.0));
-                } else {
-                    __android_log_print(
-                        ANDROID_LOG_INFO,
-                        "LingoraEngine",
-                        "Skipping software Vulkan device: %s",
-                        name.c_str());
-                }
-            } else {
-                __android_log_print(
-                    ANDROID_LOG_INFO,
-                    "LingoraEngine",
-                    "libggml-vulkan.so loaded, but no hardware Vulkan GPU device found.");
-            }
-        } else {
-            __android_log_print(
-                ANDROID_LOG_WARN,
-                "LingoraEngine",
-                "Could not load libggml-vulkan.so; continuing with CPU backend.");
-        }
-    }
-#endif
 #endif
     llama_backend_init();
 }
@@ -286,11 +311,12 @@ void* load_session(
         const auto threads = std::clamp(requested_threads, 1, 32);
 #endif
         const auto context_length = std::clamp(requested_context, 512, 4096);
-        int32_t gpu_layers =
-            (requested_gpu_layers > 0 && hardware_gpu_available &&
-             !gpu_offload_failed.load(std::memory_order_acquire))
-                ? std::max(0, requested_gpu_layers)
-                : 0;
+        int32_t gpu_layers = 0;
+        if (requested_gpu_layers > 0 &&
+            !gpu_offload_failed.load(std::memory_order_acquire) &&
+            ensure_vulkan_backend_loaded()) {
+            gpu_layers = requested_gpu_layers;
+        }
 #if defined(__ANDROID__)
         struct stat file_info{};
         if (reusable && stat(path, &file_info) == 0) {
@@ -321,8 +347,15 @@ void* load_session(
         auto open_with_gpu_layers = [&](int32_t active_gpu_layers) -> bool {
             session->context.reset();
             session->model.reset();
+            ggml_backend_dev_t cpu_only_devs[2] = {nullptr, nullptr};
             auto model_params = llama_model_default_params();
             model_params.n_gpu_layers = active_gpu_layers;
+            if (active_gpu_layers <= 0) {
+                if (auto* cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) {
+                    cpu_only_devs[0] = cpu_dev;
+                    model_params.devices = cpu_only_devs;
+                }
+            }
             session->model.reset(llama_model_load_from_file(path, model_params));
             if (!session->model) return false;
             session->vocab = llama_model_get_vocab(session->model.get());
@@ -332,6 +365,13 @@ void* load_session(
             params.n_ubatch = batch_size;
             params.n_threads = threads;
             params.n_threads_batch = threads;
+            params.offload_kqv = active_gpu_layers > 0;
+            params.op_offload = active_gpu_layers > 0;
+#if defined(__ANDROID__)
+            if (active_gpu_layers > 0) {
+                params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+            }
+#endif
             params.abort_callback = session_aborted;
             params.abort_callback_data = session.get();
             session->context_size = context_length;
@@ -662,9 +702,14 @@ extern "C" LINGORA_EXPORT void lingora_drop_idle_translation() {
     idle_session.reset();
 }
 
+extern "C" LINGORA_EXPORT void lingora_set_experimental_gpu_enabled(int32_t enabled) {
+    experimental_gpu_enabled.store(enabled != 0, std::memory_order_release);
+}
+
 extern "C" LINGORA_EXPORT const char* lingora_gpu_device_name() {
     try {
         std::call_once(initialization, initialize_backend);
+        probe_vulkan_hardware();
         return vulkan_gpu_name.c_str();
     } catch (const std::exception&) {
         return "";
@@ -679,6 +724,7 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeHardwareReport(
     std::string gpu_name;
     try {
         std::call_once(initialization, initialize_backend);
+        probe_vulkan_hardware();
         has_vulkan_gpu = hardware_gpu_available;
         gpu_name = vulkan_gpu_name;
     } catch (const std::exception&) {
@@ -727,13 +773,22 @@ extern "C" LINGORA_EXPORT void* lingora_ocr_load(
 #endif
 
         const bool try_gpu =
-            hardware_gpu_available && !gpu_offload_failed.load(std::memory_order_acquire);
+            experimental_gpu_enabled.load(std::memory_order_acquire) &&
+            !gpu_offload_failed.load(std::memory_order_acquire) &&
+            ensure_vulkan_backend_loaded();
         auto open_vision = [&](bool use_gpu) -> bool {
             session->vision.reset();
             session->context.reset();
             session->model.reset();
+            ggml_backend_dev_t cpu_only_devs[2] = {nullptr, nullptr};
             auto model_params = llama_model_default_params();
             model_params.n_gpu_layers = use_gpu ? 99 : 0;
+            if (!use_gpu) {
+                if (auto* cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) {
+                    cpu_only_devs[0] = cpu_dev;
+                    model_params.devices = cpu_only_devs;
+                }
+            }
             session->model.reset(llama_model_load_from_file(model, model_params));
             if (!session->model) return false;
 
@@ -743,6 +798,13 @@ extern "C" LINGORA_EXPORT void* lingora_ocr_load(
             context_params.n_ubatch = ocr_batch;
             context_params.n_threads = std::clamp(threads, 1, 8);
             context_params.n_threads_batch = context_params.n_threads;
+            context_params.offload_kqv = use_gpu;
+            context_params.op_offload = use_gpu;
+#if defined(__ANDROID__)
+            if (use_gpu) {
+                context_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+            }
+#endif
             session->context.reset(llama_init_from_model(session->model.get(), context_params));
             if (!session->context) return false;
 

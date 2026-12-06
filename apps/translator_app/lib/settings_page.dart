@@ -13,6 +13,7 @@ import 'engine_manager_page.dart';
 import 'history_store.dart';
 import 'interface_language.dart';
 import 'l10n/app_localizations.dart';
+import 'local_engine.dart';
 import 'network_policy.dart';
 import 'ocr_models.dart';
 import 'model_catalog_page.dart';
@@ -86,6 +87,7 @@ class _SettingsPageState extends State<SettingsPage> {
   DeviceProfile? _device;
   DeviceResourceSnapshot? _resources;
   PerformanceMode _performanceMode = PerformanceMode.automatic;
+  bool _experimentalGpu = false;
   TranslationMode _translationMode = TranslationMode.local;
   bool? _automaticTranslation;
   String? _interfaceLanguage;
@@ -237,16 +239,22 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _loadDevice() async {
     try {
       final storedMode = await widget.store.performanceMode();
+      final experimentalGpu = await widget.store.experimentalGpuEnabled();
       final mode = PerformanceMode.values.firstWhere(
         (candidate) => candidate.name == storedMode,
         orElse: () => PerformanceMode.automatic,
       );
       final device = await const DeviceResourceDetector().read();
-      final resources = DeviceResourceSnapshot.adapt(device, mode);
+      final resources = DeviceResourceSnapshot.adapt(
+        device,
+        mode,
+        experimentalGpu: experimentalGpu,
+      );
       InferenceRuntimeConfiguration.configure(resources);
       if (mounted) {
         setState(() {
           _performanceMode = mode;
+          _experimentalGpu = experimentalGpu;
           _device = device;
           _resources = resources;
         });
@@ -261,13 +269,38 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() {
       _performanceMode = mode;
       if (device != null) {
-        _resources = DeviceResourceSnapshot.adapt(device, mode);
+        _resources = DeviceResourceSnapshot.adapt(
+          device,
+          mode,
+          experimentalGpu: _experimentalGpu,
+        );
         InferenceRuntimeConfiguration.configure(_resources!);
       }
     });
     unawaited(
       widget.store.setPerformanceMode(mode.name).catchError((Object error) {
         if (mounted) setState(() => _status = '无法保存推理模式 · $error');
+      }),
+    );
+  }
+
+  void _setExperimentalGpu(bool enabled) {
+    final device = _device;
+    setState(() {
+      _experimentalGpu = enabled;
+      if (device != null) {
+        _resources = DeviceResourceSnapshot.adapt(
+          device,
+          _performanceMode,
+          experimentalGpu: enabled,
+        );
+        InferenceRuntimeConfiguration.configure(_resources!);
+      }
+    });
+    LocalEngine.releaseWarmModel();
+    unawaited(
+      widget.store.setExperimentalGpuEnabled(enabled).catchError((Object error) {
+        if (mounted) setState(() => _status = '无法保存 GPU 加速开关 · $error');
       }),
     );
   }
@@ -439,6 +472,7 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       final maintenance = await widget.store.maintenanceSettings();
       final performance = await widget.store.performanceMode();
+      final experimentalGpu = await widget.store.experimentalGpuEnabled();
       NetworkPolicy.strictOffline = maintenance.strictOffline;
       if (maintenance.strictOffline) await ModelDownloadQueue.shared.pause();
       _maintenance = Future.value(maintenance);
@@ -448,6 +482,7 @@ class _SettingsPageState extends State<SettingsPage> {
         (mode) => mode.name == performance,
         orElse: () => PerformanceMode.automatic,
       );
+      _experimentalGpu = experimentalGpu;
       final translationMode = await widget.store.translationModeSettings();
       _translationMode = translationMode.mode;
       _automaticTranslation = await widget.store.automaticTranslationEnabled();
@@ -458,7 +493,11 @@ class _SettingsPageState extends State<SettingsPage> {
       _clearSessionApiKey();
       final device = _device;
       if (device != null) {
-        _resources = DeviceResourceSnapshot.adapt(device, _performanceMode);
+        _resources = DeviceResourceSnapshot.adapt(
+          device,
+          _performanceMode,
+          experimentalGpu: _experimentalGpu,
+        );
         InferenceRuntimeConfiguration.configure(_resources!);
       }
       if (mounted) {
@@ -514,6 +553,12 @@ class _SettingsPageState extends State<SettingsPage> {
         voice: 'default',
       );
       _performanceMode = PerformanceMode.automatic;
+      _experimentalGpu = false;
+      if (_device != null) {
+        _resources = DeviceResourceSnapshot.adapt(_device!, _performanceMode);
+        InferenceRuntimeConfiguration.configure(_resources!);
+      }
+      LocalEngine.releaseWarmModel();
       _translationMode = TranslationMode.local;
       _automaticTranslation = true;
       widget.onAutomaticTranslationChanged(true);
@@ -874,6 +919,18 @@ class _SettingsPageState extends State<SettingsPage> {
                               Text(_hardwareAccelerationSummary(device, resources)),
                               const SizedBox(height: 4),
                               Text(resources.explanation),
+                              if (device.inferenceBackends.contains('vulkan')) ...[
+                                const SizedBox(height: 8),
+                                SwitchListTile.adaptive(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('实验性 Vulkan GPU 加速'),
+                                  subtitle: const Text(
+                                    '默认关闭，使用更快的 CPU 大核调度；如开启后变慢或乱码请关闭。',
+                                  ),
+                                  value: _experimentalGpu,
+                                  onChanged: _setExperimentalGpu,
+                                ),
+                              ],
                             ],
                           ),
                   ),
@@ -895,8 +952,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                                 'vulkan',
                                               ) ==
                                               true
-                                      ? '已安装 · Vulkan GPU'
-                                      : '已安装 · llama.cpp')
+                                      ? '已安装 · 实验性 Vulkan GPU'
+                                      : '已安装 · CPU 大核优化')
                                 : '未安装',
                           ),
                           trailing: const Icon(Icons.chevron_right),
@@ -1119,14 +1176,18 @@ class _SettingsPageState extends State<SettingsPage> {
     final hasVulkan = device.inferenceBackends.contains('vulkan');
     final hasNnapi = device.inferenceBackends.contains('nnapi');
     final gpuText = !device.hasGpu
-        ? 'GPU 未检测到'
+        ? 'GPU: 未检测到'
+        : !hasVulkan
+        ? '翻译: CPU 大核'
+        : !_experimentalGpu
+        ? device.gpuDevice.isNotEmpty
+              ? '翻译: CPU 大核（${device.gpuDevice} GPU 默认关闭）'
+              : '翻译: CPU 大核（Vulkan 默认关闭）'
         : !resources.allowGpuOffload
         ? 'GPU 已暂停（省电模式）'
-        : hasVulkan
-        ? device.gpuDevice.isNotEmpty
-              ? 'GPU: Vulkan (${device.gpuDevice})'
-              : 'GPU: Vulkan 已启用'
-        : 'GPU: CPU 兼容回退';
+        : device.gpuDevice.isNotEmpty
+        ? 'GPU: Vulkan 实验开启 (${device.gpuDevice})'
+        : 'GPU: Vulkan 实验开启';
     final npuText = device.hasNpu
         ? device.npuDevice.isNotEmpty
               ? 'NPU: NNAPI (${device.npuDevice})'

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lingora_ai/local_engine.dart';
 import 'package:lingora_ai/model_registry.dart';
@@ -26,5 +28,14 @@ void main() {
     expect(prefix, isNotEmpty);
     expect(full, startsWith(prefix));
     expect(full, endsWith('你好世界<｜hy_Assistant｜>'));
+  });
+
+  test('decodeText tolerates split and malformed UTF-8 sequences', () async {
+    final decoded = await Stream<List<int>>.fromIterable([
+      [0xE4, 0xB8],
+      [0xAD, 0x80],
+      utf8.encode('译文'),
+    ]).decodeText().join();
+    expect(decoded, '中\uFFFD译文');
   });
 }

@@ -12,6 +12,7 @@ void* lingora_load_reusable(
     int32_t gpu_layers);
 void lingora_close_reusable(void* session);
 void lingora_drop_idle_translation();
+void lingora_set_experimental_gpu_enabled(int32_t enabled);
 const char* lingora_gpu_device_name();
 #endif
 void* lingora_load(const char* path);

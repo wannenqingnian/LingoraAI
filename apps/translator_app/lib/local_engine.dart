@@ -571,7 +571,18 @@ final class _NativeEngine {
     }
   }
 
+  void _syncExperimentalGpu(bool enabled) {
+    if (!Platform.isAndroid ||
+        !_library.providesSymbol('lingora_set_experimental_gpu_enabled')) {
+      return;
+    }
+    _library.lookupFunction<Void Function(Int32), void Function(int)>(
+      'lingora_set_experimental_gpu_enabled',
+    )(enabled ? 1 : 0);
+  }
+
   Pointer<Void> _load(String path, _InferenceConfig config, bool reuse) {
+    _syncExperimentalGpu(config.gpuLayers > 0);
     final nativePath = path.toNativeUtf8();
     try {
       final symbol = reuse
@@ -707,5 +718,6 @@ final class _NativeEngine {
 }
 
 extension TranslationText on Stream<List<int>> {
-  Stream<String> decodeText() => transform(utf8.decoder);
+  Stream<String> decodeText() =>
+      transform(const Utf8Decoder(allowMalformed: true));
 }

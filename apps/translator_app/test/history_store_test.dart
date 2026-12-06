@@ -638,4 +638,35 @@ void main() {
       expect(await upgraded.glossaryEntries(), isEmpty);
     },
   );
+
+  test(
+    'experimental GPU offload defaults to false and survives upgrade and backup',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('lingora-gpu-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/gpu.db';
+      final factory = databaseFactoryFfiNoIsolate;
+      final created = await HistoryStore.open(factory: factory, path: path);
+      expect(await created.experimentalGpuEnabled(), isFalse);
+      await created.close();
+
+      final previous = await factory.openDatabase(path);
+      await previous.execute(
+        'ALTER TABLE app_settings DROP COLUMN gpu_offload_enabled',
+      );
+      await previous.setVersion(17);
+      await previous.close();
+
+      final upgraded = await HistoryStore.open(factory: factory, path: path);
+      expect(await upgraded.experimentalGpuEnabled(), isFalse);
+      await upgraded.setExperimentalGpuEnabled(true);
+      expect(await upgraded.experimentalGpuEnabled(), isTrue);
+      final backup = await upgraded.exportBackup();
+      await upgraded.deleteAllUserData();
+      expect(await upgraded.experimentalGpuEnabled(), isFalse);
+      await upgraded.restoreBackup(backup);
+      expect(await upgraded.experimentalGpuEnabled(), isTrue);
+      await upgraded.close();
+    },
+  );
 }

@@ -4,6 +4,11 @@
 
 #include <android/api-level.h>
 #include <dlfcn.h>
+#include <unistd.h>
+#if defined(LINGORA_VULKAN_BACKEND)
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+#endif
 
 #include <cctype>
 #include <cstdint>
@@ -40,6 +45,97 @@ inline bool is_software_gpu_description(const std::string& description) {
         lower.find("llvmpipe") != std::string::npos ||
         lower.find("softpipe") != std::string::npos ||
         lower.find("lavapipe") != std::string::npos;
+}
+
+struct VulkanProbeResult {
+    bool available = false;
+    std::string device_name;
+};
+
+inline VulkanProbeResult probe_vulkan_gpu(const std::string& ggml_vulkan_path) {
+    VulkanProbeResult result;
+#if defined(LINGORA_VULKAN_BACKEND)
+    if (android_get_device_api_level() < 28 ||
+        ggml_vulkan_path.empty() ||
+        access(ggml_vulkan_path.c_str(), F_OK) != 0) {
+        return result;
+    }
+    void* libvk = dlopen("libvulkan.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!libvk) return result;
+
+    auto* get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+        dlsym(libvk, "vkGetInstanceProcAddr"));
+    if (!get_proc) {
+        dlclose(libvk);
+        return result;
+    }
+
+    auto* enum_version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        get_proc(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+    uint32_t api_version = VK_API_VERSION_1_0;
+    if (!enum_version || enum_version(&api_version) != VK_SUCCESS ||
+        api_version < VK_API_VERSION_1_2) {
+        dlclose(libvk);
+        return result;
+    }
+
+    auto* create_instance = reinterpret_cast<PFN_vkCreateInstance>(
+        get_proc(VK_NULL_HANDLE, "vkCreateInstance"));
+    if (!create_instance) {
+        dlclose(libvk);
+        return result;
+    }
+
+    VkApplicationInfo app_info{};
+    app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app_info.pApplicationName = "LingoraAI";
+    app_info.apiVersion = VK_API_VERSION_1_2;
+
+    VkInstanceCreateInfo create_info{};
+    create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    create_info.pApplicationInfo = &app_info;
+
+    VkInstance instance = VK_NULL_HANDLE;
+    if (create_instance(&create_info, nullptr, &instance) != VK_SUCCESS ||
+        instance == VK_NULL_HANDLE) {
+        dlclose(libvk);
+        return result;
+    }
+
+    auto* destroy_instance = reinterpret_cast<PFN_vkDestroyInstance>(
+        get_proc(instance, "vkDestroyInstance"));
+    auto* enum_devices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+        get_proc(instance, "vkEnumeratePhysicalDevices"));
+    auto* get_props = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+        get_proc(instance, "vkGetPhysicalDeviceProperties"));
+
+    if (enum_devices && get_props) {
+        uint32_t count = 0;
+        if (enum_devices(instance, &count, nullptr) == VK_SUCCESS && count > 0) {
+            std::vector<VkPhysicalDevice> devices(count);
+            if (enum_devices(instance, &count, devices.data()) == VK_SUCCESS) {
+                for (uint32_t i = 0; i < count; ++i) {
+                    VkPhysicalDeviceProperties props{};
+                    get_props(devices[i], &props);
+                    if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
+                    const std::string name(props.deviceName);
+                    if (is_software_gpu_description(name)) continue;
+                    result.available = true;
+                    result.device_name = name;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (destroy_instance) {
+        destroy_instance(instance, nullptr);
+    }
+    dlclose(libvk);
+#else
+    (void) ggml_vulkan_path;
+#endif
+    return result;
 }
 
 inline NnapiProbeResult probe_nnapi() {

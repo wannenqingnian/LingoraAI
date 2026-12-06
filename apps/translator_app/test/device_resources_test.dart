@@ -161,17 +161,27 @@ void main() {
     });
     expect(profile.gpuDevice, 'Adreno (TM) 750');
     expect(profile.npuDevice, 'qti-dsp');
-    final balanced = DeviceResourceSnapshot.adapt(
+    final defaultResources = DeviceResourceSnapshot.adapt(
       profile,
       PerformanceMode.automatic,
     );
-    expect(balanced.allowGpuOffload, isTrue);
-    InferenceRuntimeConfiguration.configure(balanced);
+    expect(defaultResources.allowGpuOffload, isFalse);
+    InferenceRuntimeConfiguration.configure(defaultResources);
+    expect(InferenceRuntimeConfiguration.gpuLayers, 0);
+
+    final experimental = DeviceResourceSnapshot.adapt(
+      profile,
+      PerformanceMode.automatic,
+      experimentalGpu: true,
+    );
+    expect(experimental.allowGpuOffload, isTrue);
+    InferenceRuntimeConfiguration.configure(experimental);
     expect(InferenceRuntimeConfiguration.gpuLayers, 99);
 
     final saver = DeviceResourceSnapshot.adapt(
       profile,
       PerformanceMode.batterySaver,
+      experimentalGpu: true,
     );
     expect(saver.allowGpuOffload, isFalse);
     InferenceRuntimeConfiguration.configure(saver);

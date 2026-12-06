@@ -717,6 +717,7 @@ class _TranslatorPageState extends State<TranslatorPage>
       final maintenance = await store.maintenanceSettings();
       final ttsPreferences = await store.ttsPreferences();
       final performanceMode = await store.performanceMode();
+      final experimentalGpu = await store.experimentalGpuEnabled();
       final modelUpdates = await store.modelUpdateSettings();
       final translationMode = await store.translationModeSettings();
       final automaticTranslation = await store.automaticTranslationEnabled();
@@ -738,7 +739,11 @@ class _TranslatorPageState extends State<TranslatorPage>
           (candidate) => candidate.name == performanceMode,
           orElse: () => PerformanceMode.automatic,
         );
-        final resources = DeviceResourceSnapshot.adapt(device, mode);
+        final resources = DeviceResourceSnapshot.adapt(
+          device,
+          mode,
+          experimentalGpu: experimentalGpu,
+        );
         InferenceRuntimeConfiguration.configure(resources);
         if (mounted) {
           _deviceResources = resources;

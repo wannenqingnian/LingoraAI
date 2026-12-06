@@ -52,7 +52,7 @@ class HistoryStore {
     final db = await backend.openDatabase(
       path ?? await _databasePath(backend),
       options: OpenDatabaseOptions(
-        version: 17,
+        version: 18,
         onConfigure: (db) async {
           await db.rawQuery('PRAGMA secure_delete = ON');
         },
@@ -266,6 +266,17 @@ class HistoryStore {
               );
             }
           }
+          if (old >= 6 && old < 18) {
+            final columns = await db.rawQuery(
+              'PRAGMA table_info(app_settings)',
+            );
+            if (!columns.any((row) => row['name'] == 'gpu_offload_enabled')) {
+              await db.execute(
+                'ALTER TABLE app_settings ADD COLUMN '
+                'gpu_offload_enabled INTEGER NOT NULL DEFAULT 0',
+              );
+            }
+          }
         },
       ),
     );
@@ -393,7 +404,8 @@ class HistoryStore {
         glass_blur_enabled INTEGER NOT NULL DEFAULT 0,
         translation_source TEXT NOT NULL DEFAULT 'auto',
         translation_target TEXT NOT NULL DEFAULT 'zh',
-        automatic_translation INTEGER NOT NULL DEFAULT 1
+        automatic_translation INTEGER NOT NULL DEFAULT 1,
+        gpu_offload_enabled INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.insert('app_settings', {
@@ -831,6 +843,21 @@ class HistoryStore {
     }, where: 'id = 1');
   }
 
+  Future<bool> experimentalGpuEnabled() async {
+    final row = (await _db.query(
+      'app_settings',
+      columns: ['gpu_offload_enabled'],
+      where: 'id = 1',
+    )).single;
+    return row['gpu_offload_enabled'] == 1;
+  }
+
+  Future<void> setExperimentalGpuEnabled(bool enabled) async {
+    await _db.update('app_settings', {
+      'gpu_offload_enabled': enabled ? 1 : 0,
+    }, where: 'id = 1');
+  }
+
   Future<TranslationModeSettings> translationModeSettings() async {
     final row = (await _db.query(
       'app_settings',
@@ -1032,6 +1059,7 @@ class HistoryStore {
         'voice': tts.voice,
       },
       'performanceMode': performanceMode,
+      'experimentalGpu': await experimentalGpuEnabled(),
       'modelUpdates': {
         'automaticChecks': modelUpdates.automaticChecks,
         'includeExperimental': modelUpdates.includeExperimental,
@@ -1121,6 +1149,7 @@ class HistoryStore {
           )
         : defaultAppThemeSettings;
     final performanceMode = document['performanceMode'] ?? 'automatic';
+    final experimentalGpu = document['experimentalGpu'] ?? false;
     final modelUpdatesDocument = document['modelUpdates'];
     final modelUpdates = modelUpdatesDocument is Map
         ? (
@@ -1182,6 +1211,7 @@ class HistoryStore {
         offline is! bool ||
         wifiOnly is! bool ||
         automaticTranslation is! bool ||
+        experimentalGpu is! bool ||
         performanceMode is! String ||
         !const {
           'automatic',
@@ -1303,6 +1333,7 @@ class HistoryStore {
         'tts_auto_speak': tts.autoSpeak ? 1 : 0,
         'tts_voice': tts.voice,
         'performance_mode': performanceMode,
+        'gpu_offload_enabled': experimentalGpu ? 1 : 0,
         'model_auto_checks': modelUpdates.automaticChecks ? 1 : 0,
         'model_include_experimental': modelUpdates.includeExperimental ? 1 : 0,
         'model_catalog_url': modelUpdates.catalogUrl,
@@ -1354,6 +1385,7 @@ class HistoryStore {
         'tts_auto_speak': 1,
         'tts_voice': 'default',
         'performance_mode': 'automatic',
+        'gpu_offload_enabled': 0,
         'model_auto_checks': 0,
         'model_include_experimental': 0,
         'model_catalog_url': '',

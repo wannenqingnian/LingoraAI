@@ -2,6 +2,14 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-06 本地翻译默认恢复 CPU 大核与 UTF-8 容错解码（v0.1.8）
+
+- 真机反馈定位：`v0.1.7` 默认为 `Hy-MT3` 开启 `n_gpu_layers = 99`（Vulkan GPU）后，移动端统一内存与 GPU 驱动开销导致翻译慢于 CPU，并在多段落长文本场景触发移动端 Vulkan 精度/词元异常（乱码输出与 `FormatException: Missing extension byte`）。
+- 原生纯 CPU 隔离与按需 Vulkan：修改 [hardware_probe.h](native/ai_core/hardware_probe.h) 与 [engine.cpp](native/ai_core/engine.cpp)，硬件探测改为轻量调用 `libvulkan.so`；未开启实验性 GPU 时完全不加载 `libggml-vulkan.so`，并在模型与上下文参数中锁定纯 CPU 设备与 `offload_kqv = false` / `op_offload = false`，恢复 `mmap` 零拷贝与 ARM 点积大核执行；开启实验性 GPU 时关闭移动端 Vulkan FlashAttention（`LLAMA_FLASH_ATTN_TYPE_DISABLED`）以规避 FP16 数值异常。
+- 实验性开关与 NPU 保留：默认关闭 `llama.cpp` Vulkan GPU 卸载，新增「设置 → 硬件与资源调度 → 实验性 Vulkan GPU 加速」持久化开关（`HistoryStore` schema v18）；`PP-OCRv6`、`SenseVoice` 与 `Supertonic-3` / `VITS` 的 NNAPI NPU 加速及自动 CPU 回退保持不变。
+- 流式解码加固：[local_engine.dart](apps/translator_app/lib/local_engine.dart) 的 `decodeText()` 改为 `Utf8Decoder(allowMalformed: true)`，避免异常字节词元直接中断译文流。
+- `0.1.8+9` 校验与待测项：`flutter analyze --no-fatal-infos` 0 错误 0 警告（保留 4 条既有提示）；全量 29 个 Flutter 测试文件共 125 条用例逐文件运行全部通过；x86_64（`92,761,114` 字节）与 ARM64（`91,464,737` 字节）拆分 Release APK（`versionCode` 4009 / 2009）通过 v2 签名、`zipalign` 4 字节对齐、原生导出符号及 0 模型权重校验。需用户在真机验证 `v0.1.8` 翻译速度恢复与长文本稳定性及 NNAPI 语音/OCR 效果；iOS 与 HarmonyOS 未构建测试。
+
 ## 2026-12-06 Android Vulkan GPU 与 NNAPI NPU 硬件加速接入（v0.1.7）
 
 - GPU 加速（Vulkan）：为 `llama.cpp`（文本翻译 `Hy-MT3` 与多模态 `GLM-OCR`）在 Android `arm64-v8a` 与 `x86_64` 接入 `ggml-vulkan` 动态后端（`libggml-vulkan.so`）；新增 `scripts/build/setup-vulkan.ps1` 引入 Khronos `Vulkan-Hpp` `v1.3.275`（来源 `https://github.com/KhronosGroup/Vulkan-Hpp/archive/refs/tags/v1.3.275.tar.gz`，Apache-2.0 许可，SHA-256 `F5E67D90979296664A733E14EFDEDAE2198DC11F888F7569B84BF71775D79909`），结合 Android NDK 28.2 内置 `glslc`、`spirv-headers`、API 28 `libvulkan.so` 及独立 MSVC 宿主工具链在编译期生成全部 SPIR-V 着色器。运行时在 API 28+ 自动加载 `libggml-vulkan.so` 并过滤 SwiftShader/llvmpipe 等软件光栅化驱动；GPU 加载或上下文分配失败时自动记录状态并无感回退 CPU（省电模式保留 `gpuLayers = 0`）。
