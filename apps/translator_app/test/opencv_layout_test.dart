@@ -81,5 +81,30 @@ void main() {
       output: File('out.png'),
     );
     expect(result, isNull);
+    final enhanced = await service.enhanceForOcr(
+      image: File('missing.png'),
+      output: File('enhanced.png'),
+    );
+    expect(enhanced, isNull);
+  });
+
+  test('OcrEnhancementResult parses native metrics and summarizes steps', () {
+    final parsed = OcrEnhancementResult.fromMap({
+      'outputPath': '/tmp/enhanced.png',
+      'enhanced': true,
+      'scaleFactor': 1.75,
+      'sharpnessScore': 18.4,
+      'meanLuma': 64.2,
+      'contrastStd': 29.5,
+      'isBlurry': true,
+      'isSeverelyBlurry': true,
+      'appliedSteps': ['upscale', 'clahe', 'denoise_sharpen'],
+    });
+    expect(parsed, isNotNull);
+    expect(parsed!.enhanced, isTrue);
+    expect(parsed.scaleFactor, closeTo(1.75, 0.001));
+    expect(parsed.isBlurry, isTrue);
+    expect(parsed.isSeverelyBlurry, isTrue);
+    expect(parsed.describeStepsZh(), '分辨率放大 + 光照校正 + 去噪锐化');
   });
 }

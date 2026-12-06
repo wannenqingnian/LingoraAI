@@ -9,6 +9,7 @@ import 'package:local_database/local_database.dart';
 import 'package:localization/localization.dart';
 import 'language_picker.dart';
 import 'package:inference_scheduler/inference_scheduler.dart';
+import 'package:model_manager/model_manager.dart';
 import 'package:model_registry/model_registry.dart';
 import 'package:audio_processing/audio_processing.dart';
 import 'package:asr_service/asr_service.dart';
@@ -69,6 +70,11 @@ class _ConversationTurn {
 class _ConversationPageState extends State<ConversationPage> {
   static const _permissions = MethodChannel('app.lingora/permissions');
   final _recognizer = const AndroidSpeechRecognizer();
+  final _audioEnhancement = const AudioEnhancementService();
+  var _audioConfig = const AudioPreprocessingConfig();
+  var _audioRoute = const AudioRouteState.fallback();
+  File? _gtcrnModelFile;
+  File? _punctuationModelFile;
   final _turns = <_ConversationTurn>[];
   late String _firstLanguage;
   late String _secondLanguage;
@@ -140,6 +146,32 @@ class _ConversationPageState extends State<ConversationPage> {
   Future<void> _loadResources() async {
     try {
       final resources = await SpeechResources.load();
+      final route = await _audioEnhancement.audioRouteStatus();
+      File? gtcrnFile;
+      File? punctFile;
+      try {
+        final catalog = await ModelCatalogRepository().loadBundled();
+        const installer = CatalogArtifactInstaller();
+        for (final artifact in catalog.models) {
+          if (artifact.id == 'gtcrn-speech-denoiser-v1' &&
+              await installer.isInstalled(artifact)) {
+            gtcrnFile = await installer.resourceFile(artifact);
+          } else if (artifact.id == 'ct-transformer-punct-zh-en-int8' &&
+              await installer.isInstalled(artifact)) {
+            final dir = await installer.resourceDirectory(artifact);
+            if (await dir.exists()) {
+              await for (final entity in dir.list(recursive: true)) {
+                if (entity is File && entity.path.endsWith('.onnx')) {
+                  punctFile = entity;
+                  break;
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // Optional preprocessing models.
+      }
       final asr = resources.byType(SpeechResourceType.asr);
       final vad = resources.byType(SpeechResourceType.vad);
       final installed = asr != null && await SpeechResources.isInstalled(asr);
@@ -148,6 +180,9 @@ class _ConversationPageState extends State<ConversationPage> {
       if (mounted) {
         setState(() {
           _resources = resources;
+          _audioRoute = route;
+          _gtcrnModelFile = gtcrnFile;
+          _punctuationModelFile = punctFile;
           _asrInstalled = Platform.isIOS || installed;
           _vadInstalled = Platform.isAndroid && vadInstalled;
         });
@@ -261,23 +296,43 @@ class _ConversationPageState extends State<ConversationPage> {
       final recognitionLanguage = requestedSide == null
           ? 'auto'
           : _sideLanguage(requestedSide);
+      var recognizePath = audio.path;
+      final gtcrnModel = _gtcrnModelFile;
+      if (_audioConfig.gtcrnDenoiseEnabled && gtcrnModel != null) {
+        if (mounted) setState(() => _status = '正在执行 GTCRN 语音降噪…');
+        final denoised = await _audioEnhancement.denoisePcmWithGtcrn(
+          modelFile: gtcrnModel,
+          inputPcm: File(audio.path),
+          outputPcm: File('${audio.path}.denoised.pcm'),
+        );
+        if (denoised != null) recognizePath = denoised.path;
+      }
+      if (mounted) setState(() => _status = '正在识别语音…');
       final transcript = await _recognizer.recognize(
         modelPath: model.path,
         tokensPath: tokens.path,
-        audioPath: audio.path,
+        audioPath: recognizePath,
         language: recognitionLanguage,
       );
+      var finalText = transcript.text;
+      if (_audioConfig.punctuationEnabled && _punctuationModelFile != null) {
+        if (mounted) setState(() => _status = '正在恢复标点…');
+        finalText = await _audioEnhancement.restorePunctuation(
+          text: finalText,
+          modelFile: _punctuationModelFile,
+        );
+      }
       var side = requestedSide;
       var detectedLanguage = recognitionLanguage;
       if (side == null) {
-        final detection = detectSpeakerLanguage(transcript.text, {
+        final detection = detectSpeakerLanguage(finalText, {
           _firstLanguage,
           _secondLanguage,
         });
         if (_firstLanguage == _secondLanguage ||
             detection.language == null ||
             detection.confidence < 0.6) {
-          side = await _askSpeaker(transcript.text, detection);
+          side = await _askSpeaker(finalText, detection);
           if (side == null) {
             if (mounted) {
               setState(() {
@@ -294,7 +349,7 @@ class _ConversationPageState extends State<ConversationPage> {
       }
       await _translateTurn(
         side: side,
-        source: transcript.text,
+        source: finalText,
         sourceLanguage: detectedLanguage,
       );
     } catch (error) {
@@ -539,6 +594,82 @@ class _ConversationPageState extends State<ConversationPage> {
                     ? null
                     : (value) => setState(() => _autoSpeaker = value),
               ),
+              if (Platform.isAndroid)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      FilterChip(
+                        label: const Text('AEC 回声消除'),
+                        selected: _audioConfig.aecEnabled,
+                        onSelected: _recording || _busy
+                            ? null
+                            : (value) async {
+                                final next = _audioConfig.copyWith(
+                                  aecEnabled: value,
+                                );
+                                setState(() => _audioConfig = next);
+                                final route = await _audioEnhancement.configure(
+                                  aecEnabled: next.aecEnabled,
+                                  preferBluetooth: next.preferBluetoothHeadset,
+                                );
+                                if (mounted) {
+                                  setState(() => _audioRoute = route);
+                                }
+                              },
+                      ),
+                      FilterChip(
+                        label: Text(
+                          _audioRoute.bluetoothConnected
+                              ? '蓝牙：${_audioRoute.bluetoothDeviceName.isNotEmpty ? _audioRoute.bluetoothDeviceName : '已连接'}'
+                              : '蓝牙耳机路由',
+                        ),
+                        selected: _audioConfig.preferBluetoothHeadset,
+                        onSelected: _recording || _busy
+                            ? null
+                            : (value) async {
+                                final next = _audioConfig.copyWith(
+                                  preferBluetoothHeadset: value,
+                                );
+                                setState(() => _audioConfig = next);
+                                final route = await _audioEnhancement.configure(
+                                  aecEnabled: next.aecEnabled,
+                                  preferBluetooth: next.preferBluetoothHeadset,
+                                );
+                                if (mounted) {
+                                  setState(() => _audioRoute = route);
+                                }
+                              },
+                      ),
+                      if (_gtcrnModelFile != null)
+                        FilterChip(
+                          label: const Text('GTCRN 降噪'),
+                          selected: _audioConfig.gtcrnDenoiseEnabled,
+                          onSelected: _recording || _busy
+                              ? null
+                              : (value) => setState(
+                                    () => _audioConfig = _audioConfig.copyWith(
+                                      gtcrnDenoiseEnabled: value,
+                                    ),
+                                  ),
+                        ),
+                      if (_punctuationModelFile != null)
+                        FilterChip(
+                          label: const Text('标点恢复'),
+                          selected: _audioConfig.punctuationEnabled,
+                          onSelected: _recording || _busy
+                              ? null
+                              : (value) => setState(
+                                    () => _audioConfig = _audioConfig.copyWith(
+                                      punctuationEnabled: value,
+                                    ),
+                                  ),
+                        ),
+                    ],
+                  ),
+                ),
               Expanded(
                 child: _turns.isEmpty
                     ? const Center(

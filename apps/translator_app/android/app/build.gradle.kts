@@ -74,7 +74,6 @@ kotlin {
 
 dependencies {
     implementation("androidx.core:core:1.15.0")
-    implementation("org.opencv:opencv:4.10.0")
 }
 
 flutter {

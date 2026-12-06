@@ -75,6 +75,7 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
   bool _visualInstalled = false;
   bool _openCvAvailable = false;
   bool _useInpainting = true;
+  bool _autoEnhanceClarity = true;
   bool _illuminationCorrection = false;
   var _recognitionMode = OcrRecognitionMode.fast;
   OcrResult? _result;
@@ -429,23 +430,71 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
       }
       OcrResult result;
       var visualFallback = false;
+      String? clarityNotice;
       if (Platform.isAndroid) {
         if (!await pack.isInstalled()) {
           throw StateError('请先在模型管理中安装 OCR 资源。');
         }
         var ocrInput = input;
-        if (_illuminationCorrection && _openCvAvailable) {
-          if (mounted) setState(() => _status = '正在执行 OpenCV 光照校正…');
+        var ocrScaleFactor = 1.0;
+        if (_openCvAvailable &&
+            (_autoEnhanceClarity || _illuminationCorrection)) {
+          if (mounted) {
+            setState(
+              () => _status = _illuminationCorrection
+                  ? '正在执行 OpenCV 光照校正与清晰度增强…'
+                  : '正在检测图像清晰度…',
+            );
+          }
           staging ??= await (await getTemporaryDirectory()).createTemp(
             'ocr-opencv-',
           );
-          final corrected = await _openCv.correctIllumination(
+          final enhancement = await _openCv.enhanceForOcr(
             image: input,
-            output: File('${staging.path}/clahe.png'),
+            output: File('${staging.path}/enhanced.png'),
+            autoEnhance: _autoEnhanceClarity,
+            forceIllumination: _illuminationCorrection,
           );
-          if (corrected != null) ocrInput = corrected;
+          if (enhancement != null) {
+            if (enhancement.enhanced) {
+              ocrInput = enhancement.file;
+              ocrScaleFactor = enhancement.scaleFactor;
+            }
+            if (enhancement.isSeverelyBlurry) {
+              clarityNotice = '图片较模糊，已自动增强；若识别有误建议靠近重拍。';
+            } else if (enhancement.enhanced) {
+              clarityNotice = '已自动执行 OpenCV 增强（${enhancement.describeStepsZh()}）。';
+            }
+          }
         }
         result = await _recognizeAndroid(pack, ocrInput);
+        if (ocrScaleFactor > 1.01) {
+          result = OcrResult(
+            width: (result.width / ocrScaleFactor).round().clamp(1, 100000),
+            height: (result.height / ocrScaleFactor).round().clamp(1, 100000),
+            lines: [
+              for (final line in result.lines)
+                OcrLine(
+                  id: line.id,
+                  text: line.text,
+                  language: line.language,
+                  confidence: line.confidence,
+                  background: line.background,
+                  points: [
+                    for (final pt in line.points)
+                      OcrPoint(pt.x / ocrScaleFactor, pt.y / ocrScaleFactor),
+                  ],
+                  angleDegrees: line.angleDegrees,
+                  readingOrder: line.readingOrder,
+                  paragraphIndex: line.paragraphIndex,
+                  textDirection: line.textDirection,
+                ),
+            ],
+            modelFamily: result.modelFamily,
+            modelVersion: result.modelVersion,
+            engine: result.engine,
+          );
+        }
         final visualModel = _visualModel;
         if (mounted &&
             _visualInstalled &&
@@ -534,8 +583,12 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
         _status = '识别到 ${result.lines.length} 行文字，正在翻译…';
       });
       final translated = await _translateImage(result, batch: batch);
-      if (mounted && translated && visualFallback && !batch) {
-        setState(() => _status = 'AI 复核未返回可用文字，已使用快速识别结果。');
+      if (mounted && translated && !batch) {
+        if (visualFallback) {
+          setState(() => _status = 'AI 复核未返回可用文字，已使用快速识别结果。');
+        } else if (clarityNotice != null) {
+          setState(() => _status = clarityNotice);
+        }
       }
       return translated;
     } catch (error) {
@@ -1225,6 +1278,15 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
                       spacing: 8,
                       runSpacing: 6,
                       children: [
+                        FilterChip(
+                          label: const Text('自动清晰增强'),
+                          selected: _autoEnhanceClarity,
+                          onSelected: _working
+                              ? null
+                              : (value) => setState(
+                                    () => _autoEnhanceClarity = value,
+                                  ),
+                        ),
                         FilterChip(
                           label: const Text('OpenCV 背景修复'),
                           selected: _useInpainting,

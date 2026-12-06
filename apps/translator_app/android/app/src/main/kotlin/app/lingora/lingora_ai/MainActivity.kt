@@ -437,6 +437,51 @@ class MainActivity : FlutterActivity() {
                         }
                     }.start()
                 }
+                "enhanceForOcr" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val outputPath = call.argument<String>("outputPath")
+                    val autoEnhance = call.argument<Boolean>("autoEnhance") ?: true
+                    val forceIllumination = call.argument<Boolean>("forceIllumination") ?: false
+                    val clipLimit = call.argument<Number>("clipLimit")?.toDouble() ?: 2.4
+                    if (imagePath.isNullOrBlank() || outputPath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing OCR enhancement arguments.", null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        try {
+                            val res = OpenCvImageProcessor.enhanceForOcr(
+                                imagePath = imagePath,
+                                outputPath = outputPath,
+                                autoEnhance = autoEnhance,
+                                forceIllumination = forceIllumination,
+                                clipLimit = clipLimit,
+                            )
+                            runOnUiThread {
+                                result.success(
+                                    mapOf(
+                                        "outputPath" to res.outputPath,
+                                        "enhanced" to res.enhanced,
+                                        "scaleFactor" to res.scaleFactor,
+                                        "sharpnessScore" to res.sharpnessScore,
+                                        "meanLuma" to res.meanLuma,
+                                        "contrastStd" to res.contrastStd,
+                                        "isBlurry" to res.isBlurry,
+                                        "isSeverelyBlurry" to res.isSeverelyBlurry,
+                                        "appliedSteps" to res.appliedSteps,
+                                    ),
+                                )
+                            }
+                        } catch (error: Throwable) {
+                            runOnUiThread {
+                                result.error(
+                                    "OPENCV_ENHANCE_FAILED",
+                                    error.message ?: "OpenCV OCR enhancement failed.",
+                                    null,
+                                )
+                            }
+                        }
+                    }.start()
+                }
                 "correctIllumination" -> {
                     val imagePath = call.argument<String>("imagePath")
                     val outputPath = call.argument<String>("outputPath")
