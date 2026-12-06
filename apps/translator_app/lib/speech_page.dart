@@ -201,8 +201,25 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
           _ttsPreferences = ttsPreferences;
         });
       }
+      if (Platform.isAndroid && asrInstalled) {
+        unawaited(_warmupAsr(asr));
+      }
     } catch (error) {
       if (mounted) setState(() => _status = '无法读取语音资源状态 · $error');
+    }
+  }
+
+  Future<void> _warmupAsr(SpeechResource asr) async {
+    try {
+      final model = await SpeechResources.senseVoiceModel(asr);
+      final tokens = await SpeechResources.senseVoiceTokens(asr);
+      await _recognizer.warmup(
+        modelPath: model.path,
+        tokensPath: tokens.path,
+        language: widget.source == 'auto' ? 'auto' : widget.source,
+      );
+    } catch (_) {
+      // Best-effort background warmup.
     }
   }
 
@@ -853,276 +870,139 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final languages = {'auto': '自动识别', ...widget.languages};
-    final streaming = _mode == _SpeechMode.streaming;
-    return LingoraBackdrop(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(title: Text(widget.incognito ? '语音翻译 · 无痕' : '语音翻译')),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${languageName(widget.source, languages[widget.source] ?? widget.source)}'
-                          ' → '
-                          '${languageName(widget.target, languages[widget.target] ?? widget.target)}',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ],
-                    ),
+  Future<void> _openAudioOptionsSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          void refreshBoth(VoidCallback fn) {
+            if (mounted) setState(fn);
+            setSheetState(() {});
+          }
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '音频与语音资源',
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
-                ),
-                const SizedBox(height: 16),
-                SegmentedButton<_SpeechMode>(
-                  segments: [
-                    const ButtonSegment(
-                      value: _SpeechMode.single,
-                      label: Text('单次翻译'),
+                  if (Platform.isAndroid) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('AEC 回声消除'),
+                      subtitle: const Text('抑制外放回声与环境底噪'),
+                      value: _audioConfig.aecEnabled,
+                      onChanged: _recording
+                          ? null
+                          : (value) async {
+                              final updated = _audioConfig.copyWith(
+                                aecEnabled: value,
+                              );
+                              final route = await _audioEnhancement.configure(
+                                aecEnabled: updated.aecEnabled,
+                                preferBluetooth:
+                                    updated.preferBluetoothHeadset,
+                              );
+                              refreshBoth(() {
+                                _audioConfig = updated;
+                                _audioRoute = route;
+                              });
+                            },
                     ),
-                    const ButtonSegment(
-                      value: _SpeechMode.simultaneous,
-                      label: Text('分段同传'),
-                    ),
-                    if (_streamingModel != null)
-                      const ButtonSegment(
-                        value: _SpeechMode.streaming,
-                        label: Text('流式同传'),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('蓝牙耳机优先'),
+                      subtitle: Text(
+                        _audioRoute.bluetoothConnected
+                            ? '已连接：${_audioRoute.bluetoothDeviceName.isNotEmpty ? _audioRoute.bluetoothDeviceName : '蓝牙设备'}'
+                            : '连接蓝牙耳机时优先走蓝牙麦克风',
                       ),
+                      value: _audioConfig.preferBluetoothHeadset,
+                      onChanged: _recording
+                          ? null
+                          : (value) async {
+                              final updated = _audioConfig.copyWith(
+                                preferBluetoothHeadset: value,
+                              );
+                              final route = await _audioEnhancement.configure(
+                                aecEnabled: updated.aecEnabled,
+                                preferBluetooth:
+                                    updated.preferBluetoothHeadset,
+                              );
+                              refreshBoth(() {
+                                _audioConfig = updated;
+                                _audioRoute = route;
+                              });
+                            },
+                    ),
+                    if (_gtcrnModelFile != null)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('GTCRN 降噪'),
+                        subtitle: const Text('识别前执行本地神经网络语音降噪'),
+                        value: _audioConfig.gtcrnDenoiseEnabled,
+                        onChanged: _recording
+                            ? null
+                            : (value) => refreshBoth(
+                                  () => _audioConfig = _audioConfig.copyWith(
+                                    gtcrnDenoiseEnabled: value,
+                                  ),
+                                ),
+                      ),
+                    if (_punctuationModelFile != null)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('标点恢复'),
+                        subtitle: const Text('自动为离线识别结果补充标点'),
+                        value: _audioConfig.punctuationEnabled,
+                        onChanged: _recording
+                            ? null
+                            : (value) => refreshBoth(
+                                  () => _audioConfig = _audioConfig.copyWith(
+                                    punctuationEnabled: value,
+                                  ),
+                                ),
+                      ),
+                    const Divider(height: 24),
                   ],
-                  selected: {_mode},
-                  onSelectionChanged:
-                      _recording ||
-                          _continuousActive ||
-                          _busy ||
-                          _streamingSubscription != null
-                      ? null
-                      : (selection) => setState(() => _mode = selection.first),
-                ),
-                const SizedBox(height: 8),
-                if (Platform.isAndroid) ...[
+                  Text(
+                    '本地语音模型',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 6),
+                  _resourceTile(
+                    icon: Icons.graphic_eq,
+                    title: 'Silero VAD',
+                    installed: _vadInstalled,
+                    detail: '端点检测与静音切分',
+                  ),
+                  _resourceTile(
+                    icon: Icons.record_voice_over,
+                    title: 'ASR 识别模型',
+                    installed: _asrInstalled,
+                    detail: 'SenseVoice INT8',
+                  ),
+                  const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
                     children: [
-                      FilterChip(
-                        label: const Text('AEC 回声消除'),
-                        selected: _audioConfig.aecEnabled,
-                        onSelected: _recording
-                            ? null
-                            : (value) async {
-                                final updated = _audioConfig.copyWith(
-                                  aecEnabled: value,
-                                );
-                                final route = await _audioEnhancement.configure(
-                                  aecEnabled: updated.aecEnabled,
-                                  preferBluetooth:
-                                      updated.preferBluetoothHeadset,
-                                );
-                                if (mounted) {
-                                  setState(() {
-                                    _audioConfig = updated;
-                                    _audioRoute = route;
-                                  });
-                                }
-                              },
-                      ),
-                      FilterChip(
-                        label: Text(
-                          _audioRoute.bluetoothConnected
-                              ? '蓝牙：${_audioRoute.bluetoothDeviceName.isNotEmpty ? _audioRoute.bluetoothDeviceName : '已连接'}'
-                              : '蓝牙耳机优先',
-                        ),
-                        selected: _audioConfig.preferBluetoothHeadset,
-                        onSelected: _recording
-                            ? null
-                            : (value) async {
-                                final updated = _audioConfig.copyWith(
-                                  preferBluetoothHeadset: value,
-                                );
-                                final route = await _audioEnhancement.configure(
-                                  aecEnabled: updated.aecEnabled,
-                                  preferBluetooth:
-                                      updated.preferBluetoothHeadset,
-                                );
-                                if (mounted) {
-                                  setState(() {
-                                    _audioConfig = updated;
-                                    _audioRoute = route;
-                                  });
-                                }
-                              },
-                      ),
-                      if (_gtcrnModelFile != null)
-                        FilterChip(
-                          label: const Text('GTCRN 降噪'),
-                          selected: _audioConfig.gtcrnDenoiseEnabled,
-                          onSelected: _recording
-                              ? null
-                              : (value) => setState(
-                                    () => _audioConfig = _audioConfig.copyWith(
-                                      gtcrnDenoiseEnabled: value,
-                                    ),
-                                  ),
-                        ),
-                      if (_punctuationModelFile != null)
-                        FilterChip(
-                          label: const Text('标点恢复'),
-                          selected: _audioConfig.punctuationEnabled,
-                          onSelected: _recording
-                              ? null
-                              : (value) => setState(
-                                    () => _audioConfig = _audioConfig.copyWith(
-                                      punctuationEnabled: value,
-                                    ),
-                                  ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                Text(
-                  streaming
-                      ? 'Zipformer 在讲话时实时更新原文，句末开始翻译。'
-                      : '分段同传使用 Silero VAD 切分语音片段。SenseVoice 按片段识别，'
-                            '临时字幕会增量更新，翻译完成后转为已确认字幕。',
-                ),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed:
-                      _stoppingStreaming ||
-                          (_busy &&
-                              !_recording &&
-                              !_continuousActive &&
-                              _streamingSubscription == null)
-                      ? null
-                      : _toggleRecording,
-                  icon: Icon(_recording ? Icons.stop : Icons.mic),
-                  label: Text(
-                    _recording
-                        ? _mode != _SpeechMode.single
-                              ? '暂停同传 · $_duration'
-                              : '结束录音 · $_duration'
-                        : _continuousActive ||
-                              (streaming && _streamingSubscription != null)
-                        ? '暂停同传'
-                        : _busy
-                        ? '处理中'
-                        : streaming
-                        ? '开始流式同传'
-                        : _mode == _SpeechMode.simultaneous
-                        ? '开始分段同传'
-                        : '开始说话',
-                  ),
-                ),
-                if (_recording && !streaming)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: LinearProgressIndicator(value: _level),
-                  ),
-                const SizedBox(height: 20),
-                Text('原文', style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _transcriptController,
-                  readOnly: streaming,
-                  minLines: 3,
-                  maxLines: 8,
-                  textDirection: languageDirection(widget.source),
-                  decoration: InputDecoration(
-                    hintText: '识别文本将在这里显示，可手动修正',
-                    border: OutlineInputBorder(),
-                  ),
-                  onChanged: (value) => setState(() => _transcript = value),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: streaming || _busy || _transcript.trim().isEmpty
-                      ? null
-                      : () => _translate(_transcript),
-                  icon: const Icon(Icons.translate),
-                  label: const Text('翻译识别文本'),
-                ),
-                const SizedBox(height: 20),
-                Text('译文', style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: 6),
-                SelectableText(
-                  _translation.isEmpty ? '译文将在这里显示' : _translation,
-                  textDirection: languageDirection(widget.target),
-                ),
-                if (streaming && _streamingPartial.isNotEmpty)
-                  ListTile(
-                    title: Text(_streamingPartial),
-                    subtitle: const Text('正在识别'),
-                  ),
-                if (streaming && _streamingQueue.isNotEmpty)
-                  Text('待翻译片段：${_streamingQueue.length}'),
-                if (_mode != _SpeechMode.single && _session.captions.isNotEmpty)
-                  InterpretationCaptionList(
-                    captions: _session.captions,
-                    clearEnabled: !_recording && !_busy && !_continuousActive,
-                    onClear: () => setState(_session.clear),
-                  ),
-                if (_status case final status?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 16),
-                    child: Text(status),
-                  ),
-                const SizedBox(height: 20),
-                Text('语音资源', style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 8),
-                _resourceTile(
-                  icon: Icons.graphic_eq,
-                  title: 'Silero VAD',
-                  installed: _vadInstalled,
-                  detail: '端点检测与静音切分',
-                ),
-                _resourceTile(
-                  icon: Icons.record_voice_over,
-                  title: 'ASR 识别模型',
-                  installed: _asrInstalled,
-                  detail: 'SenseVoice INT8 · model.int8.onnx + tokens.txt',
-                ),
-                if (Platform.isAndroid && _streamingModel == null)
-                  Wrap(
-                    children: [
-                      TextButton.icon(
-                        onPressed: _speechResourcesBusy
-                            ? null
-                            : _openStreamingResources,
-                        icon: const Icon(Icons.download_outlined),
-                        label: const Text('获取中英流式识别模型（实验）'),
-                      ),
-                      TextButton.icon(
-                        onPressed: _speechResourcesBusy
-                            ? null
-                            : _importStreamingArchive,
-                        icon: const Icon(Icons.file_open_outlined),
-                        label: const Text('导入流式模型归档'),
-                      ),
-                    ],
-                  ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Wrap(
-                    spacing: 8,
-                    children: [
-                      TextButton.icon(
+                      FilledButton.tonalIcon(
                         onPressed:
                             _downloading || _importing || _busy || _recording
                             ? null
-                            : _downloadAsr,
+                            : () {
+                                Navigator.of(sheetContext).pop();
+                                unawaited(_downloadAsr());
+                              },
                         icon: Icon(
                           _paused ? Icons.play_arrow : Icons.download_outlined,
                         ),
@@ -1134,94 +1014,460 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                               : '下载 ASR',
                         ),
                       ),
-                      TextButton.icon(
+                      OutlinedButton.icon(
                         onPressed:
                             _downloading || _importing || _busy || _recording
                             ? null
-                            : _importAsr,
-                        icon: _importing
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.file_open_outlined),
-                        label: Text(_importing ? '正在导入' : '导入本地 ASR 文件'),
+                            : () {
+                                Navigator.of(sheetContext).pop();
+                                unawaited(_importAsr());
+                              },
+                        icon: const Icon(Icons.file_open_outlined),
+                        label: const Text('导入本地 ASR'),
                       ),
+                      if (Platform.isAndroid && _streamingModel == null) ...[
+                        TextButton.icon(
+                          onPressed: _speechResourcesBusy
+                              ? null
+                              : () {
+                                  Navigator.of(sheetContext).pop();
+                                  unawaited(_openStreamingResources());
+                                },
+                          icon: const Icon(Icons.download_outlined),
+                          label: const Text('获取流式模型'),
+                        ),
+                        TextButton.icon(
+                          onPressed: _speechResourcesBusy
+                              ? null
+                              : () {
+                                  Navigator.of(sheetContext).pop();
+                                  unawaited(_importStreamingArchive());
+                                },
+                          icon: const Icon(Icons.file_open_outlined),
+                          label: const Text('导入流式归档'),
+                        ),
+                      ],
                     ],
                   ),
-                ),
-                if (_downloading || _downloadProgress > 0) ...[
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(
-                    value: _downloadProgress == 0 ? null : _downloadProgress,
-                  ),
-                  if (_downloading && !_paused)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: _pauseAsrDownload,
-                        child: const Text('暂停下载'),
-                      ),
-                    ),
                 ],
-                const ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.volume_up_outlined),
-                  title: Text('本地 TTS'),
-                  subtitle: Text('优先使用本地离线音色'),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final languages = {'auto': '自动识别', ...widget.languages};
+    final streaming = _mode == _SpeechMode.streaming;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final activeRecording =
+        _recording ||
+        _continuousActive ||
+        (streaming && _streamingSubscription != null);
+    final languageLabel =
+        '${languageName(widget.source, languages[widget.source] ?? widget.source)}'
+        ' → '
+        '${languageName(widget.target, languages[widget.target] ?? widget.target)}';
+
+    return LingoraBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(widget.incognito ? '语音翻译 · 无痕' : '语音翻译'),
+              Text(
+                languageLabel,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
                 ),
-                const SizedBox(height: 12),
-                if (_ttsPlaying || _ttsPaused)
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: _ttsPlaying ? _playback.pause : null,
-                        icon: const Icon(Icons.pause),
-                        label: const Text('暂停朗读'),
+              ),
+            ],
+          ),
+          actions: [
+            IconButton(
+              tooltip: UiText.translateCurrent('音频与语音资源'),
+              onPressed: _openAudioOptionsSheet,
+              icon: const Icon(Icons.tune),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<_SpeechMode>(
+                        showSelectedIcon: false,
+                        segments: [
+                          const ButtonSegment(
+                            value: _SpeechMode.single,
+                            label: Text('单次翻译'),
+                          ),
+                          const ButtonSegment(
+                            value: _SpeechMode.simultaneous,
+                            label: Text('分段同传'),
+                          ),
+                          if (_streamingModel != null)
+                            const ButtonSegment(
+                              value: _SpeechMode.streaming,
+                              label: Text('流式同传'),
+                            ),
+                        ],
+                        selected: {_mode},
+                        onSelectionChanged:
+                            _recording ||
+                                _continuousActive ||
+                                _busy ||
+                                _streamingSubscription != null
+                            ? null
+                            : (selection) =>
+                                  setState(() => _mode = selection.first),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: _ttsPaused ? _playback.resume : null,
-                        icon: const Icon(Icons.play_arrow),
-                        label: const Text('继续朗读'),
-                      ),
-                      TextButton.icon(
-                        onPressed: _playback.stop,
-                        icon: const Icon(Icons.stop),
-                        label: const Text('停止朗读'),
-                      ),
-                    ],
+                    ),
                   ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _transcript.isEmpty
-                            ? null
-                            : () => _speak(_transcript, widget.source),
-                        icon: const Icon(Icons.volume_up),
-                        label: const Text('朗读原文'),
+                  if (!_asrInstalled && !_downloading)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Material(
+                        color: colors.secondaryContainer.withValues(
+                          alpha: 0.75,
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.download_outlined,
+                                size: 18,
+                                color: colors.onSecondaryContainer,
+                              ),
+                              const SizedBox(width: 10),
+                              const Expanded(
+                                child: Text('尚未安装离线语音识别模型'),
+                              ),
+                              TextButton(
+                                onPressed: _importing || _busy || _recording
+                                    ? null
+                                    : _downloadAsr,
+                                child: const Text('一键下载'),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _translation.isEmpty
-                            ? null
-                            : () => _speak(_translation, widget.target),
-                        icon: const Icon(Icons.volume_up_outlined),
-                        label: const Text('朗读译文'),
+                  if (_downloading || _downloadProgress > 0)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          LinearProgressIndicator(
+                            value: _downloadProgress == 0
+                                ? null
+                                : _downloadProgress,
+                          ),
+                          if (_downloading && !_paused)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: _pauseAsrDownload,
+                                child: const Text('暂停下载'),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ],
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      children: [
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 8, 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      '原文',
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                    ),
+                                    const Spacer(),
+                                    if (!streaming &&
+                                        _transcript.trim().isNotEmpty)
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: UiText.translateCurrent(
+                                          '翻译识别文本',
+                                        ),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _translate(_transcript),
+                                        icon: const Icon(
+                                          Icons.translate,
+                                          size: 20,
+                                        ),
+                                      ),
+                                    if (_transcript.trim().isNotEmpty)
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: UiText.translateCurrent(
+                                          '朗读原文',
+                                        ),
+                                        onPressed: () => _speak(
+                                          _transcript,
+                                          widget.source,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.volume_up_outlined,
+                                          size: 20,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                TextField(
+                                  controller: _transcriptController,
+                                  readOnly: streaming,
+                                  minLines: 2,
+                                  maxLines: 6,
+                                  textDirection: languageDirection(
+                                    widget.source,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: '点击下方按钮开始说话，识别后可手动修改',
+                                    border: InputBorder.none,
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.only(
+                                      right: 8,
+                                      top: 4,
+                                    ),
+                                  ),
+                                  onChanged: (value) =>
+                                      setState(() => _transcript = value),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 8, 16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      '译文',
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(color: colors.primary),
+                                    ),
+                                    const Spacer(),
+                                    if (_ttsPlaying || _ttsPaused) ...[
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: UiText.translateCurrent(
+                                          _ttsPaused ? '继续朗读' : '暂停朗读',
+                                        ),
+                                        onPressed: _ttsPaused
+                                            ? _playback.resume
+                                            : _playback.pause,
+                                        icon: Icon(
+                                          _ttsPaused
+                                              ? Icons.play_arrow
+                                              : Icons.pause,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: UiText.translateCurrent(
+                                          '停止朗读',
+                                        ),
+                                        onPressed: _playback.stop,
+                                        icon: const Icon(Icons.stop, size: 20),
+                                      ),
+                                    ] else if (_translation.trim().isNotEmpty)
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: UiText.translateCurrent(
+                                          '朗读译文',
+                                        ),
+                                        onPressed: () => _speak(
+                                          _translation,
+                                          widget.target,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.volume_up,
+                                          size: 20,
+                                        ),
+                                      ),
+                                    if (_translation.trim().isNotEmpty)
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: UiText.translateCurrent('复制'),
+                                        onPressed: () {
+                                          unawaited(
+                                            Clipboard.setData(
+                                              ClipboardData(text: _translation),
+                                            ),
+                                          );
+                                          setState(() => _status = '已复制译文');
+                                        },
+                                        icon: const Icon(
+                                          Icons.copy_outlined,
+                                          size: 19,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: SelectableText(
+                                    _translation.isEmpty
+                                        ? '译文将在这里显示'
+                                        : _translation,
+                                    textDirection: languageDirection(
+                                      widget.target,
+                                    ),
+                                    style: _translation.isEmpty
+                                        ? theme.textTheme.bodyMedium?.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                          )
+                                        : theme.textTheme.bodyLarge,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (streaming && _streamingPartial.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Card(
+                              child: ListTile(
+                                dense: true,
+                                title: Text(_streamingPartial),
+                                subtitle: Text(
+                                  _streamingQueue.isNotEmpty
+                                      ? '正在识别 · 待翻译 ${_streamingQueue.length}'
+                                      : '正在识别',
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (_mode != _SpeechMode.single &&
+                            _session.captions.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          InterpretationCaptionList(
+                            captions: _session.captions,
+                            clearEnabled:
+                                !_recording && !_busy && !_continuousActive,
+                            onClear: () => setState(_session.clear),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_recording && !streaming)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: LinearProgressIndicator(
+                                value: _level,
+                                minHeight: 5,
+                              ),
+                            ),
+                          ),
+                        if (_status case final status?)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              status,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 52,
+                          child: FilledButton.icon(
+                            style: activeRecording
+                                ? FilledButton.styleFrom(
+                                    backgroundColor: colors.error,
+                                    foregroundColor: colors.onError,
+                                  )
+                                : null,
+                            onPressed:
+                                _stoppingStreaming ||
+                                    (_busy &&
+                                        !_recording &&
+                                        !_continuousActive &&
+                                        _streamingSubscription == null)
+                                ? null
+                                : _toggleRecording,
+                            icon: Icon(
+                              activeRecording ? Icons.stop : Icons.mic,
+                            ),
+                            label: Text(
+                              _recording
+                                  ? _mode != _SpeechMode.single
+                                        ? '暂停同传 · $_duration'
+                                        : '结束录音 · $_duration'
+                                  : _continuousActive ||
+                                        (streaming &&
+                                            _streamingSubscription != null)
+                                  ? '暂停同传'
+                                  : _busy
+                                  ? '处理中'
+                                  : streaming
+                                  ? '开始流式同传'
+                                  : _mode == _SpeechMode.simultaneous
+                                  ? '开始分段同传'
+                                  : '开始说话',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }

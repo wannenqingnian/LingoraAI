@@ -2,6 +2,13 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-06 原生语音会话缓存、后台预热与语音页面紧凑化重构（v0.1.12）
+
+- **原生语音会话单例缓存与自适应线程**：在 [speech_jni.cpp](native/ai_core/speech_jni.cpp) 新增 `SenseVoiceCache`、`GtcrnCache` 与 `PunctuationCache` 单例会话缓存，避免每次识别、GTCRN 降噪与 CT-Transformer 标点恢复重复创建与销毁 ONNX 会话；新增 `optimal_asr_threads()` 自适应核数（`clamp(cores / 2, 2, 4)`）并统一走稳定 CPU 执行，同时导出 `nativeWarmupSenseVoice` 与 `nativeReleaseSpeechCache` JNI。
+- **后台预热与独立 ASR 线程**：[MainActivity.kt](apps/translator_app/android/app/src/main/kotlin/app/lingora/lingora_ai/MainActivity.kt) 新增独立 `asrExecutor` 线程与 `warmupSenseVoice` MethodChannel，并在销毁时主动调用 `nativeReleaseSpeechCache()`；[speech_service.dart](packages/asr_service/lib/src/speech_service.dart) 新增 `AndroidSpeechRecognizer.warmup()`，在 `SpeechPage` 与 `ConversationPage` 资源就绪后自动后台预热 `SenseVoice`。
+- **语音页面紧凑化重构**：重构 [speech_page.dart](apps/translator_app/lib/speech_page.dart) 主界面交互区，将 AEC 回声消除、蓝牙耳机优先、GTCRN 降噪、CT-Transformer 标点恢复与语音资源开关统一收拢至 `_openAudioOptionsSheet()` 底部弹窗，减少日常使用遮挡。
+- **版本号与校验结果**：`pubspec.yaml` 与 HarmonyOS 清单递增至 `0.1.12+13`；`dart analyze packages` 0 问题，`flutter analyze --no-pub --no-fatal-infos` 0 错误 0 警告（保留 2 条既有 info）；`flutter test --no-pub -j 1` 顺序执行全量 146 项用例全部通过；x86_64（`71,366,164` 字节，`versionCode` 4013）与 ARM64（`67,935,290` 字节，`versionCode` 2013）拆分 Release APK 通过 v2 签名、`zipalign` 4 字节对齐、`llvm-nm -D` 原生导出校验（含 `nativeWarmupSenseVoice` 与 `nativeReleaseSpeechCache`）与 0 模型权重校验。真实手机端 SenseVoice 预热首句提速、GTCRN/CT-Transformer 缓存复用意图、语音页新交互以及 iOS 与 HarmonyOS 仍待真机/对应平台验收。
+
 ## 2026-12-06 原生运行库瘦身、OpenCV 最小静态裁剪与自动清晰度增强同步（v0.1.11）
 
 - **OpenCV 4.10.0 最小静态裁剪 + 原生 JNI 替换**：移除体积臃肿的 `org.opencv:opencv:4.10.0` 全量 AAR（ARM64 `20.90 MB` / x86_64 `55.02 MB` 的 `libopencv_java4.so`）；新增 [setup-opencv.ps1](scripts/build/setup-opencv.ps1)（来源 `https://github.com/opencv/opencv/archive/refs/tags/4.10.0.tar.gz`，Apache-2.0 许可，源码包 SHA-256 `B2171AF5BE6B26F7A06B1229948BBB2BDAA74FCF5CD097E0AF6378FCE50A6EB9`），仅静态编译 `core`、`imgproc`、`photo`、`imgcodecs`（含 `libpng`/`libjpeg-turbo`/`zlib`），通过 [opencv_jni.cpp](native/ai_core/opencv_jni.cpp) 导出与 `-Wl,--gc-sections -Wl,--exclude-libs,ALL` 静态链接进 `liblingora_ai.so`（ARM64 仅 `3.50 MB`、x86_64 仅 `6.28 MB`），并在 [OpenCvImageProcessor.kt](apps/translator_app/android/app/src/main/kotlin/app/lingora/lingora_ai/OpenCvImageProcessor.kt) 保留清晰度增强（Laplacian 模糊检测 + 双边/锐化 + CLAHE + `INTER_CUBIC` 放大）、Telea Inpainting、Lab CLAHE 光照校正与 4 点透视矫正全部功能。

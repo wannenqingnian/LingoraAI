@@ -6,17 +6,155 @@
 #include "hardware_probe.h"
 #include "streaming_asr.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(__ANDROID__)
 
 namespace {
 thread_local std::string speech_error;
+
+int32_t optimal_asr_threads() {
+    const auto cores = static_cast<int32_t>(std::thread::hardware_concurrency());
+    if (cores <= 0) return 4;
+    return std::clamp(cores / 2, 2, 4);
+}
+
+struct SenseVoiceCache {
+    std::mutex mutex;
+    std::string key;
+    const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
+
+    const SherpaOnnxOfflineRecognizer* get_or_create(
+        const std::string& model,
+        const std::string& tokens,
+        const std::string& language_hint) {
+        const std::string lang = language_hint.empty() ? "auto" : language_hint;
+        const std::string next_key = model + "\n" + tokens + "\n" + lang;
+        if (recognizer != nullptr && key == next_key) {
+            return recognizer;
+        }
+        if (recognizer != nullptr) {
+            SherpaOnnxDestroyOfflineRecognizer(recognizer);
+            recognizer = nullptr;
+            key.clear();
+        }
+        SherpaOnnxOfflineRecognizerConfig config{};
+        config.feat_config.sample_rate = 16000;
+        config.feat_config.feature_dim = 80;
+        config.model_config.sense_voice.model = model.c_str();
+        config.model_config.sense_voice.language = lang.c_str();
+        config.model_config.sense_voice.use_itn = 1;
+        config.model_config.tokens = tokens.c_str();
+        config.model_config.num_threads = optimal_asr_threads();
+        config.model_config.provider = "cpu";
+        config.decoding_method = "greedy_search";
+
+        recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+        if (recognizer != nullptr) {
+            key = next_key;
+            __android_log_print(
+                ANDROID_LOG_INFO,
+                "LingoraSpeech",
+                "SenseVoice cached session created (cpu, threads=%d, lang=%s)",
+                config.model_config.num_threads,
+                lang.c_str());
+        }
+        return recognizer;
+    }
+
+    void release() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (recognizer != nullptr) {
+            SherpaOnnxDestroyOfflineRecognizer(recognizer);
+            recognizer = nullptr;
+            key.clear();
+        }
+    }
+};
+
+struct GtcrnCache {
+    std::mutex mutex;
+    std::string model_path;
+    const SherpaOnnxOfflineSpeechDenoiser* denoiser = nullptr;
+
+    const SherpaOnnxOfflineSpeechDenoiser* get_or_create(const std::string& model) {
+        if (denoiser != nullptr && model_path == model) {
+            return denoiser;
+        }
+        if (denoiser != nullptr) {
+            SherpaOnnxDestroyOfflineSpeechDenoiser(denoiser);
+            denoiser = nullptr;
+            model_path.clear();
+        }
+        SherpaOnnxOfflineSpeechDenoiserConfig config{};
+        config.model.gtcrn.model = model.c_str();
+        config.model.num_threads = optimal_asr_threads();
+        config.model.provider = "cpu";
+        config.model.debug = 0;
+        denoiser = SherpaOnnxCreateOfflineSpeechDenoiser(&config);
+        if (denoiser != nullptr) {
+            model_path = model;
+        }
+        return denoiser;
+    }
+
+    void release() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (denoiser != nullptr) {
+            SherpaOnnxDestroyOfflineSpeechDenoiser(denoiser);
+            denoiser = nullptr;
+            model_path.clear();
+        }
+    }
+};
+
+struct PunctuationCache {
+    std::mutex mutex;
+    std::string model_path;
+    const SherpaOnnxOfflinePunctuation* punct = nullptr;
+
+    const SherpaOnnxOfflinePunctuation* get_or_create(const std::string& model) {
+        if (punct != nullptr && model_path == model) {
+            return punct;
+        }
+        if (punct != nullptr) {
+            SherpaOnnxDestroyOfflinePunctuation(punct);
+            punct = nullptr;
+            model_path.clear();
+        }
+        SherpaOnnxOfflinePunctuationConfig config{};
+        config.model.ct_transformer = model.c_str();
+        config.model.num_threads = optimal_asr_threads();
+        config.model.provider = "cpu";
+        config.model.debug = 0;
+        punct = SherpaOnnxCreateOfflinePunctuation(&config);
+        if (punct != nullptr) {
+            model_path = model;
+        }
+        return punct;
+    }
+
+    void release() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (punct != nullptr) {
+            SherpaOnnxDestroyOfflinePunctuation(punct);
+            punct = nullptr;
+            model_path.clear();
+        }
+    }
+};
+
+SenseVoiceCache g_sense_voice_cache;
+GtcrnCache g_gtcrn_cache;
+PunctuationCache g_punct_cache;
 
 std::string read_string(JNIEnv* env, jstring value) {
     if (value == nullptr) return {};
@@ -131,6 +269,39 @@ Java_app_lingora_lingora_1ai_StreamingSpeechCapture_nativeDestroy(
     delete reinterpret_cast<lingora::StreamingAsr*>(handle);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeWarmupSenseVoice(
+    JNIEnv* env,
+    jobject,
+    jstring model_path,
+    jstring tokens_path,
+    jstring language) {
+    try {
+        const auto model = read_string(env, model_path);
+        const auto tokens = read_string(env, tokens_path);
+        const auto language_hint = read_string(env, language);
+        if (model.empty() || tokens.empty()) {
+            return JNI_FALSE;
+        }
+        std::lock_guard<std::mutex> lock(g_sense_voice_cache.mutex);
+        const auto* recognizer =
+            g_sense_voice_cache.get_or_create(model, tokens, language_hint);
+        return recognizer != nullptr ? JNI_TRUE : JNI_FALSE;
+    } catch (const std::exception& error) {
+        speech_error = error.what();
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeReleaseSpeechCache(
+    JNIEnv*,
+    jobject) {
+    g_sense_voice_cache.release();
+    g_gtcrn_cache.release();
+    g_punct_cache.release();
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_app_lingora_lingora_1ai_MainActivity_nativeRecognizeSenseVoice(
     JNIEnv* env,
@@ -139,7 +310,6 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeRecognizeSenseVoice(
     jstring tokens_path,
     jstring audio_path,
     jstring language) {
-    const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
     const SherpaOnnxOfflineStream* stream = nullptr;
     const SherpaOnnxOfflineRecognizerResult* result = nullptr;
     try {
@@ -152,84 +322,42 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeRecognizeSenseVoice(
         }
         auto samples = read_pcm16(audio);
 
-        SherpaOnnxOfflineRecognizerConfig config{};
-        config.feat_config.sample_rate = 16000;
-        config.feat_config.feature_dim = 80;
-        config.model_config.sense_voice.model = model.c_str();
-        config.model_config.sense_voice.language =
-            language_hint.empty() ? "auto" : language_hint.c_str();
-        config.model_config.sense_voice.use_itn = 1;
-        config.model_config.tokens = tokens.c_str();
-        config.model_config.num_threads = 2;
-        config.decoding_method = "greedy_search";
-
-        const auto nnapi = lingora::hw::probe_nnapi();
-        if (nnapi.has_npu_accelerator) {
-            config.model_config.provider = "nnapi";
-            recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
-        }
-        bool using_nnapi = recognizer != nullptr;
-        if (recognizer == nullptr) {
-            config.model_config.provider = "cpu";
-            recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
-        }
+        std::lock_guard<std::mutex> lock(g_sense_voice_cache.mutex);
+        const auto* recognizer =
+            g_sense_voice_cache.get_or_create(model, tokens, language_hint);
         if (recognizer == nullptr) {
             throw std::runtime_error("sherpa-onnx could not load the SenseVoice model.");
         }
-        __android_log_print(
-            ANDROID_LOG_INFO,
-            "LingoraSpeech",
-            "SenseVoice provider: %s",
-            using_nnapi ? "nnapi" : "cpu");
-        auto run_decode = [&](const SherpaOnnxOfflineRecognizer* active) -> std::string {
-            stream = SherpaOnnxCreateOfflineStream(active);
-            if (stream == nullptr) return {};
-            SherpaOnnxAcceptWaveformOffline(
-                stream,
-                16000,
-                samples.data(),
-                static_cast<int32_t>(samples.size()));
-            SherpaOnnxDecodeOfflineStream(active, stream);
-            result = SherpaOnnxGetOfflineStreamResult(stream);
-            std::string out;
-            if (result != nullptr && result->text != nullptr) {
-                out = result->text;
-            }
-            if (result != nullptr) {
-                SherpaOnnxDestroyOfflineRecognizerResult(result);
-                result = nullptr;
-            }
-            SherpaOnnxDestroyOfflineStream(stream);
-            stream = nullptr;
-            return out;
-        };
-        std::string transcript = run_decode(recognizer);
-        if (transcript.empty() && using_nnapi) {
-            __android_log_print(
-                ANDROID_LOG_WARN,
-                "LingoraSpeech",
-                "SenseVoice NNAPI returned empty transcript; retrying with CPU.");
-            SherpaOnnxDestroyOfflineRecognizer(recognizer);
-            recognizer = nullptr;
-            config.model_config.provider = "cpu";
-            recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
-            if (recognizer == nullptr) {
-                throw std::runtime_error("sherpa-onnx could not load the SenseVoice model.");
-            }
-            transcript = run_decode(recognizer);
+        stream = SherpaOnnxCreateOfflineStream(recognizer);
+        if (stream == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not create a SenseVoice stream.");
         }
+        SherpaOnnxAcceptWaveformOffline(
+            stream,
+            16000,
+            samples.data(),
+            static_cast<int32_t>(samples.size()));
+        SherpaOnnxDecodeOfflineStream(recognizer, stream);
+        result = SherpaOnnxGetOfflineStreamResult(stream);
+        std::string transcript;
+        if (result != nullptr && result->text != nullptr) {
+            transcript = result->text;
+        }
+        if (result != nullptr) {
+            SherpaOnnxDestroyOfflineRecognizerResult(result);
+            result = nullptr;
+        }
+        SherpaOnnxDestroyOfflineStream(stream);
+        stream = nullptr;
         if (transcript.empty()) {
             throw std::runtime_error("The ASR model returned an empty transcript.");
         }
-        SherpaOnnxDestroyOfflineRecognizer(recognizer);
-        recognizer = nullptr;
         speech_error.clear();
         return response(env, transcript);
     } catch (const std::exception& error) {
         speech_error = error.what();
         if (result != nullptr) SherpaOnnxDestroyOfflineRecognizerResult(result);
         if (stream != nullptr) SherpaOnnxDestroyOfflineStream(stream);
-        if (recognizer != nullptr) SherpaOnnxDestroyOfflineRecognizer(recognizer);
         return nullptr;
     }
 }
@@ -485,7 +613,6 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeDenoiseGtcrn(
     jstring model_path,
     jstring input_pcm_path,
     jstring output_pcm_path) {
-    const SherpaOnnxOfflineSpeechDenoiser* denoiser = nullptr;
     const SherpaOnnxDenoisedAudio* denoised = nullptr;
     try {
         const auto model = read_string(env, model_path);
@@ -496,13 +623,8 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeDenoiseGtcrn(
         }
         auto samples = read_pcm16(input_pcm);
 
-        SherpaOnnxOfflineSpeechDenoiserConfig config{};
-        config.model.gtcrn.model = model.c_str();
-        config.model.num_threads = 2;
-        config.model.provider = "cpu";
-        config.model.debug = 0;
-
-        denoiser = SherpaOnnxCreateOfflineSpeechDenoiser(&config);
+        std::lock_guard<std::mutex> lock(g_gtcrn_cache.mutex);
+        const auto* denoiser = g_gtcrn_cache.get_or_create(model);
         if (denoiser == nullptr) {
             throw std::runtime_error("sherpa-onnx could not load the GTCRN speech denoiser model.");
         }
@@ -534,13 +656,11 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeDenoiseGtcrn(
         }
 
         SherpaOnnxDestroyDenoisedAudio(denoised);
-        SherpaOnnxDestroyOfflineSpeechDenoiser(denoiser);
         speech_error.clear();
         return JNI_TRUE;
     } catch (const std::exception& error) {
         speech_error = error.what();
         if (denoised != nullptr) SherpaOnnxDestroyDenoisedAudio(denoised);
-        if (denoiser != nullptr) SherpaOnnxDestroyOfflineSpeechDenoiser(denoiser);
         return JNI_FALSE;
     }
 }
@@ -551,7 +671,6 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeRestorePunctuation(
     jobject,
     jstring model_path,
     jstring text_arg) {
-    const SherpaOnnxOfflinePunctuation* punct = nullptr;
     const char* result_text = nullptr;
     try {
         const auto model = read_string(env, model_path);
@@ -564,26 +683,19 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeRestorePunctuation(
             return response(env, "");
         }
 
-        SherpaOnnxOfflinePunctuationConfig config{};
-        config.model.ct_transformer = model.c_str();
-        config.model.num_threads = 2;
-        config.model.provider = "cpu";
-        config.model.debug = 0;
-
-        punct = SherpaOnnxCreateOfflinePunctuation(&config);
+        std::lock_guard<std::mutex> lock(g_punct_cache.mutex);
+        const auto* punct = g_punct_cache.get_or_create(model);
         if (punct == nullptr) {
             throw std::runtime_error("sherpa-onnx could not load the CT-Transformer punctuation model.");
         }
         result_text = SherpaOfflinePunctuationAddPunct(punct, input_text.c_str());
         std::string output = result_text != nullptr ? result_text : input_text;
         if (result_text != nullptr) SherpaOfflinePunctuationFreeText(result_text);
-        SherpaOnnxDestroyOfflinePunctuation(punct);
         speech_error.clear();
         return response(env, output);
     } catch (const std::exception& error) {
         speech_error = error.what();
         if (result_text != nullptr) SherpaOfflinePunctuationFreeText(result_text);
-        if (punct != nullptr) SherpaOnnxDestroyOfflinePunctuation(punct);
         return nullptr;
     }
 }

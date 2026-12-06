@@ -47,6 +47,14 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    private external fun nativeWarmupSenseVoice(
+        modelPath: String,
+        tokensPath: String,
+        language: String,
+    ): Boolean
+
+    private external fun nativeReleaseSpeechCache()
+
     private external fun nativeRecognizeSenseVoice(
         modelPath: String,
         tokensPath: String,
@@ -270,6 +278,12 @@ class MainActivity : FlutterActivity() {
                 }
                 "recordedLevel" -> result.success(recordingLevel)
                 "recordingActive" -> result.success(recording)
+                "warmupSenseVoice" -> warmupSenseVoice(
+                    call.argument<String>("modelPath"),
+                    call.argument<String>("tokensPath"),
+                    call.argument<String>("language"),
+                    result,
+                )
                 "recognizeSenseVoice" -> recognizeSenseVoice(
                     call.argument<String>("modelPath"),
                     call.argument<String>("tokensPath"),
@@ -1453,6 +1467,28 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private val asrExecutor = Executors.newSingleThreadExecutor()
+
+    private fun warmupSenseVoice(
+        modelPath: String?,
+        tokensPath: String?,
+        language: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (modelPath == null || tokensPath == null ||
+            !File(modelPath).isFile || !File(tokensPath).isFile
+        ) {
+            result.success(false)
+            return
+        }
+        asrExecutor.execute {
+            val ok = runCatching {
+                nativeWarmupSenseVoice(modelPath, tokensPath, language ?: "auto")
+            }.getOrDefault(false)
+            runOnUiThread { result.success(ok) }
+        }
+    }
+
     private fun recognizeSenseVoice(
         modelPath: String?,
         tokensPath: String?,
@@ -1468,7 +1504,7 @@ class MainActivity : FlutterActivity() {
             result.error("asr", "ASR 模型、词表或录音文件不存在。", null)
             return
         }
-        recorderExecutor.execute {
+        asrExecutor.execute {
             try {
                 val text = nativeRecognizeSenseVoice(
                     modelPath,
@@ -1710,6 +1746,8 @@ class MainActivity : FlutterActivity() {
         releaseDownloadService()
         recording = false
         recorderExecutor.shutdownNow()
+        asrExecutor.shutdownNow()
+        runCatching { nativeReleaseSpeechCache() }
         waitingForTts?.success(null)
         waitingForTts = null
         ttsHandler.removeCallbacksAndMessages(null)

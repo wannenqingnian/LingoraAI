@@ -187,8 +187,25 @@ class _ConversationPageState extends State<ConversationPage> {
           _vadInstalled = Platform.isAndroid && vadInstalled;
         });
       }
+      if (Platform.isAndroid && installed) {
+        unawaited(_warmupAsr(asr));
+      }
     } catch (error) {
       if (mounted) setState(() => _status = '无法读取语音资源 · $error');
+    }
+  }
+
+  Future<void> _warmupAsr(SpeechResource asr) async {
+    try {
+      final model = await SpeechResources.senseVoiceModel(asr);
+      final tokens = await SpeechResources.senseVoiceTokens(asr);
+      await _recognizer.warmup(
+        modelPath: model.path,
+        tokensPath: tokens.path,
+        language: 'auto',
+      );
+    } catch (_) {
+      // Best-effort background warmup.
     }
   }
 

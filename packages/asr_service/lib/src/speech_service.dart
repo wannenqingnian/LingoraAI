@@ -210,6 +210,28 @@ final class AndroidSpeechRecognizer {
 
   static const _channel = MethodChannel('app.lingora/speech');
 
+  /// Preloads the SenseVoice ONNX session on a background native thread so the
+  /// first spoken utterance decodes immediately without cold-load latency.
+  Future<bool> warmup({
+    required String modelPath,
+    required String tokensPath,
+    String language = 'auto',
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('warmupSenseVoice', {
+            'modelPath': modelPath,
+            'tokensPath': tokensPath,
+            'language': language,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Future<SpeechTranscript> recognize({
     required String modelPath,
     required String tokensPath,
