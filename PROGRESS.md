@@ -2,6 +2,13 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-06 术语语种自动预填与术语/语音界面优化（v0.1.14）
+
+- **主页跳转术语库自动识别源语种**：在 [main.dart](apps/translator_app/lib/main.dart) 从主翻译页打开术语库时，若当前源语种为 `auto` 且输入区存在文本，先调用 `_languageDetector.detect` 识别并映射受支持语种后再传给 `GlossaryRouteArgs`，避免新添术语直接落回默认未识别语种。
+- **术语编辑页卡片化布局**：重构 [glossary_page.dart](apps/translator_app/lib/glossary_page.dart) `_TermEditorState.build()`，增加 `640` 宽度居中的约束容器，顶部展示可点选原文/译文语种及一键互换图标的语种卡片，辅以独立字段标签、填写提示与全宽「保存术语」按钮。
+- **语音页卡片内边距与排版微调**：调整 [speech_page.dart](apps/translator_app/lib/speech_page.dart) 识别结果与译文卡片的紧凑内边距、行高（`1.5`）及无边框透明输入框样式，统一提示词视觉透明度。
+- **版本号与发布校验**：`pubspec.yaml` 与 HarmonyOS 清单递增至 `0.1.14+15`；`dart analyze packages` 0 问题，`flutter analyze --no-pub --no-fatal-infos` 0 错误 0 警告（保留 2 条既有 info）；全量 35 份 Flutter 测试文件共 146 项用例全部通过（逐文件顺序运行 34/35 通过，[interpretation_caption_list_test.dart](apps/translator_app/test/interpretation_caption_list_test.dart) 中断后单独重跑 2/2 通过）；x86_64（`71,461,472` 字节，`versionCode` 4015）与 ARM64（`68,030,598` 字节，`versionCode` 2015）拆分 Release APK 均通过 v2 签名、`zipalign -c -p 4` 对齐与 0 模型权重校验。本次首页跳转与术语/语音 UI 改版及 iOS / HarmonyOS 真机表现仍待对应设备实际交互验收。
+
 ## 2026-12-06 Android 桌面图标（v0.1.13）
 
 - 按参考图重绘蓝紫色双气泡和「文 / A」标记，保留 [lingora-app-icon.png](apps/translator_app/android/artwork/lingora-app-icon.png)（1024 × 1024 透明 PNG 母图），并替换 Android 的五档启动图标。

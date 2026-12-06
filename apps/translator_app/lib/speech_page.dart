@@ -1199,7 +1199,7 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                       children: [
                         Card(
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 8, 12),
+                            padding: const EdgeInsets.fromLTRB(16, 12, 12, 16),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -1245,6 +1245,7 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                                       ),
                                   ],
                                 ),
+                                const SizedBox(height: 6),
                                 TextField(
                                   controller: _transcriptController,
                                   readOnly: streaming,
@@ -1253,13 +1254,29 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                                   textDirection: languageDirection(
                                     widget.source,
                                   ),
+                                  style: theme.textTheme.bodyLarge?.copyWith(
+                                    height: 1.5,
+                                  ),
                                   decoration: InputDecoration(
                                     hintText: '点击下方按钮开始说话，识别后可手动修改',
+                                    hintStyle: theme.textTheme.bodyMedium
+                                        ?.copyWith(
+                                          color: colors.onSurfaceVariant
+                                              .withValues(alpha: 0.72),
+                                          height: 1.5,
+                                        ),
+                                    filled: false,
                                     border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    disabledBorder: InputBorder.none,
+                                    errorBorder: InputBorder.none,
+                                    focusedErrorBorder: InputBorder.none,
                                     isDense: true,
-                                    contentPadding: EdgeInsets.only(
-                                      right: 8,
-                                      top: 4,
+                                    contentPadding: const EdgeInsets.only(
+                                      right: 4,
+                                      top: 2,
+                                      bottom: 2,
                                     ),
                                   ),
                                   onChanged: (value) =>
@@ -1272,7 +1289,7 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                         const SizedBox(height: 12),
                         Card(
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 8, 16),
+                            padding: const EdgeInsets.fromLTRB(16, 12, 12, 16),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -1342,9 +1359,9 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                                       ),
                                   ],
                                 ),
-                                const SizedBox(height: 4),
+                                const SizedBox(height: 6),
                                 Padding(
-                                  padding: const EdgeInsets.only(right: 8),
+                                  padding: const EdgeInsets.only(right: 4),
                                   child: SelectableText(
                                     _translation.isEmpty
                                         ? '译文将在这里显示'
@@ -1354,9 +1371,13 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                                     ),
                                     style: _translation.isEmpty
                                         ? theme.textTheme.bodyMedium?.copyWith(
-                                            color: colors.onSurfaceVariant,
+                                            color: colors.onSurfaceVariant
+                                                .withValues(alpha: 0.72),
+                                            height: 1.5,
                                           )
-                                        : theme.textTheme.bodyLarge,
+                                        : theme.textTheme.bodyLarge?.copyWith(
+                                            height: 1.5,
+                                          ),
                                   ),
                                 ),
                               ],

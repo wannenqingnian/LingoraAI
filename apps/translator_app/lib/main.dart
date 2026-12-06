@@ -588,10 +588,23 @@ class _TranslatorPageState extends State<TranslatorPage>
     try {
       final store = await _openHistory();
       if (!mounted) return;
+      var effectiveSource = _source;
+      if (effectiveSource == 'auto') {
+        final sample = _input.text.trim();
+        if (sample.isNotEmpty) {
+          final detected = await _languageDetector.detect(sample);
+          final detectedCode = detected?.language;
+          if (detectedCode != null &&
+              model.languages.containsKey(detectedCode)) {
+            effectiveSource = detectedCode;
+          }
+        }
+      }
+      if (!mounted) return;
       final glossaryArgs = GlossaryRouteArgs(
         store: store,
         languages: model.languages,
-        source: _source,
+        source: effectiveSource,
         target: _target,
       );
       if (GoRouter.maybeOf(context) != null) {

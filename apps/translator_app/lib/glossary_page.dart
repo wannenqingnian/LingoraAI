@@ -305,61 +305,200 @@ class _TermEditorState extends State<_TermEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => LingoraBackdrop(
-    child: Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(title: Text(widget.entry == null ? '添加术语' : '编辑术语')),
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Wrap(
-            spacing: 8,
-            children: [
-              OutlinedButton(
-                onPressed: () => _pick(true),
-                child: Text('原文 · ${languageName(_sourceCode, _sourceCode)}'),
-              ),
-              OutlinedButton(
-                onPressed: () => _pick(false),
-                child: Text('译文 · ${languageName(_targetCode, _targetCode)}'),
-              ),
-            ],
-          ),
-          TextFormField(
-            initialValue: _source,
-            decoration: InputDecoration(labelText: '原文术语'),
-            onChanged: (value) => _source = value,
-          ),
-          TextFormField(
-            initialValue: _target,
-            decoration: InputDecoration(labelText: '固定译法'),
-            onChanged: (value) => _target = value,
-          ),
-          TextFormField(
-            initialValue: _domain,
-            decoration: InputDecoration(labelText: '领域（可选）'),
-            onChanged: (value) => _domain = value,
-          ),
-          DropdownButtonFormField<int>(
-            initialValue: _priority,
-            decoration: InputDecoration(labelText: '优先级（数字越大越优先）'),
-            items: [
-              for (var i = 0; i <= 9; i++)
-                DropdownMenuItem(value: i, child: Text('$i')),
-            ],
-            onChanged: (value) => setState(() => _priority = value!),
-          ),
-          if (_error != null)
-            Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          const SizedBox(height: 24),
-          FilledButton(onPressed: _submit, child: const Text('保存术语')),
-        ],
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isNew = widget.entry == null;
+
+    Widget fieldLabel(String text) => Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Text(
+        text,
+        style: theme.textTheme.labelLarge?.copyWith(
+          color: colors.onSurfaceVariant,
+        ),
       ),
-    ),
-    ),
-  );
+    );
+
+    return LingoraBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: Text(isNew ? '添加术语' : '编辑术语')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+                children: [
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () => _pick(true),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 6,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '原文语种',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: colors.onSurfaceVariant,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          languageName(
+                                            _sourceCode,
+                                            _sourceCode,
+                                          ),
+                                          style: theme.textTheme.titleSmall,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: UiText.translateCurrent('交换语种'),
+                                onPressed: () => setState(() {
+                                  final prev = _sourceCode;
+                                  _sourceCode = _targetCode;
+                                  _targetCode = prev;
+                                }),
+                                icon: const Icon(Icons.swap_horiz),
+                              ),
+                              Expanded(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () => _pick(false),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 6,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          '译文语种',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: colors.onSurfaceVariant,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          languageName(
+                                            _targetCode,
+                                            _targetCode,
+                                          ),
+                                          style: theme.textTheme.titleSmall,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (isNew) ...[
+                            const SizedBox(height: 4),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Text(
+                                '默认跟随主界面当前翻译语种，点击可按需调整',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  fieldLabel('原文术语'),
+                  TextFormField(
+                    initialValue: _source,
+                    decoration: InputDecoration(
+                      hintText: '输入需要固定译法的原文词条',
+                    ),
+                    onChanged: (value) => _source = value,
+                  ),
+                  const SizedBox(height: 18),
+                  fieldLabel('固定译法'),
+                  TextFormField(
+                    initialValue: _target,
+                    decoration: InputDecoration(
+                      hintText: '输入对应的目标语言译文',
+                    ),
+                    onChanged: (value) => _target = value,
+                  ),
+                  const SizedBox(height: 18),
+                  fieldLabel('领域（可选）'),
+                  TextFormField(
+                    initialValue: _domain,
+                    decoration: InputDecoration(
+                      hintText: '例如：医学、工程、法律',
+                    ),
+                    onChanged: (value) => _domain = value,
+                  ),
+                  const SizedBox(height: 18),
+                  fieldLabel('优先级（数字越大越优先）'),
+                  DropdownButtonFormField<int>(
+                    initialValue: _priority,
+                    items: [
+                      for (var i = 0; i <= 9; i++)
+                        DropdownMenuItem(value: i, child: Text('$i')),
+                    ],
+                    onChanged: (value) => setState(() => _priority = value!),
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      style: TextStyle(color: colors.error),
+                    ),
+                  ],
+                  const SizedBox(height: 28),
+                  SizedBox(
+                    height: 50,
+                    child: FilledButton(
+                      onPressed: _submit,
+                      child: const Text('保存术语'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
