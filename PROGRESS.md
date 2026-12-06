@@ -2,6 +2,12 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-06 Android 桌面图标（v0.1.13）
+
+- 按参考图重绘蓝紫色双气泡和「文 / A」标记，保留 [lingora-app-icon.png](apps/translator_app/android/artwork/lingora-app-icon.png)（1024 × 1024 透明 PNG 母图），并替换 Android 的五档启动图标。
+- 从 ARM64 和 x86_64 APK 逐档核对图标像素，两个安装包均通过 v2 签名和 16 KiB 对齐校验。已覆盖安装 x86_64 版本，并在 Android 14 模拟器的应用列表和应用信息页确认新图标。[桌面显示](artifacts/android/lingora-icon-launcher.png) · [安装包校验](artifacts/android/apk-verification-launcher-icon.json)
+- **版本号与发布校验**：`pubspec.yaml` 与 HarmonyOS 清单递增至 `0.1.13+14`；`dart analyze packages` 0 问题，`flutter analyze --no-pub --no-fatal-infos` 0 错误 0 警告（保留 2 条既有 info）；全量 35 份 Flutter 测试文件共 146 项用例顺序执行全部通过（`translation_router_test.dart` 批量收尾连接中断后单独执行 4/4 通过）；x86_64（`71,461,472` 字节，`versionCode` 4014）与 ARM64（`68,030,598` 字节，`versionCode` 2014）拆分 Release APK 均内嵌五档 `application-icon`，并通过 v2 签名、`zipalign` 4 字节对齐与 0 模型权重校验。真实手机端与 iOS / HarmonyOS 端仍待验收。
+
 ## 2026-12-06 原生语音会话缓存、后台预热与语音页面紧凑化重构（v0.1.12）
 
 - **原生语音会话单例缓存与自适应线程**：在 [speech_jni.cpp](native/ai_core/speech_jni.cpp) 新增 `SenseVoiceCache`、`GtcrnCache` 与 `PunctuationCache` 单例会话缓存，避免每次识别、GTCRN 降噪与 CT-Transformer 标点恢复重复创建与销毁 ONNX 会话；新增 `optimal_asr_threads()` 自适应核数（`clamp(cores / 2, 2, 4)`）并统一走稳定 CPU 执行，同时导出 `nativeWarmupSenseVoice` 与 `nativeReleaseSpeechCache` JNI。
