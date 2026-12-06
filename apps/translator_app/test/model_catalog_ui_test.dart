@@ -3,11 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/history_store.dart';
-import 'package:lingora_ai/l10n/app_localizations.dart';
+import 'package:local_database/local_database.dart';
+import 'package:localization/localization.dart';
 import 'package:lingora_ai/model_catalog_page.dart';
 import 'package:lingora_ai/settings_page.dart';
-import 'package:lingora_ai/unified_model_catalog.dart';
+import 'package:model_registry/model_registry.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

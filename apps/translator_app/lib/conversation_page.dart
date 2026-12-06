@@ -4,19 +4,17 @@ import 'dart:io';
 import 'package:flutter/material.dart' hide Text, Tooltip;
 import 'package:flutter/services.dart';
 
-import 'glossary.dart';
-import 'history_store.dart';
-import 'language_names.dart';
+import 'package:translation_memory/translation_memory.dart';
+import 'package:local_database/local_database.dart';
+import 'package:localization/localization.dart';
 import 'language_picker.dart';
-import 'local_engine.dart';
-import 'model_registry.dart';
-import 'speaker_detection.dart';
-import 'speech_resources.dart';
-import 'speech_service.dart';
-import 'translation_style.dart';
-import 'tts_playback.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:inference_scheduler/inference_scheduler.dart';
+import 'package:model_registry/model_registry.dart';
+import 'package:audio_processing/audio_processing.dart';
+import 'package:asr_service/asr_service.dart';
+import 'package:app_core/app_core.dart';
+import 'package:tts_service/tts_service.dart';
+import 'package:design_system/design_system.dart';
 
 class ConversationPage extends StatefulWidget {
   const ConversationPage({

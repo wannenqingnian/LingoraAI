@@ -1,8 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/local_engine.dart';
-import 'package:lingora_ai/model_registry.dart';
+import 'package:inference_scheduler/inference_scheduler.dart';
+import 'package:model_registry/model_registry.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

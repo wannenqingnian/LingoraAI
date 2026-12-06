@@ -1,0 +1,22 @@
+name: asr_service
+description: Lingora AI asr_service package.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  app_core:
+    path: ../app_core
+  platform_interface:
+    path: ../platform_interface
+  model_registry:
+    path: ../model_registry
+  audio_processing:
+    path: ../audio_processing
+  crypto: 3.0.8
+  path_provider: 2.1.6
+dev_dependencies:
+  flutter_lints: 6.0.0

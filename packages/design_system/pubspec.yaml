@@ -1,0 +1,14 @@
+name: design_system
+description: Lingora AI design_system package.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  localization:
+    path: ../localization
+dev_dependencies:
+  flutter_lints: 6.0.0

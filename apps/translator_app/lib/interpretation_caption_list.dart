@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart' hide Text;
 
-import 'interpretation_session.dart';
-import 'ui_text.dart';
+import 'package:audio_processing/audio_processing.dart';
+import 'package:localization/localization.dart';
 
 final class InterpretationCaptionList extends StatelessWidget {
   const InterpretationCaptionList({

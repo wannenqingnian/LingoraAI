@@ -6,10 +6,9 @@ import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'live_ocr_tracking.dart';
-import 'ocr_service.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:ocr_service/ocr_service.dart';
+import 'package:design_system/design_system.dart';
+import 'package:localization/localization.dart';
 
 class LiveOcrPage extends StatefulWidget {
   const LiveOcrPage({

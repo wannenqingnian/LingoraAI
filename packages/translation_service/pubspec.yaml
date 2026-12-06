@@ -1,0 +1,19 @@
+name: translation_service
+description: Lingora AI translation_service package.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+dependencies:
+  app_core:
+    path: ../app_core
+  translation_memory:
+    path: ../translation_memory
+  model_registry:
+    path: ../model_registry
+  inference_scheduler:
+    path: ../inference_scheduler
+  crypto: 3.0.8
+dev_dependencies:
+  flutter_lints: 6.0.0

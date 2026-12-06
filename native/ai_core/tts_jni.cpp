@@ -223,6 +223,132 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeSynthesizeSherpaTts(
     }
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeSynthesizeKokoroTts(
+    JNIEnv* env,
+    jobject,
+    jstring model_path,
+    jstring voices_path,
+    jstring tokens_path,
+    jstring lexicon_path,
+    jstring lang,
+    jstring text,
+    jstring output_path,
+    jint speaker_id,
+    jfloat speed) {
+    const SherpaOnnxOfflineTts* tts = nullptr;
+    const SherpaOnnxGeneratedAudio* audio = nullptr;
+    try {
+        const auto model = read_string(env, model_path);
+        const auto voices = read_string(env, voices_path);
+        const auto tokens = read_string(env, tokens_path);
+        const auto lexicon = read_string(env, lexicon_path);
+        const auto language = read_string(env, lang);
+        const auto input = read_string(env, text);
+        const auto output = read_string(env, output_path);
+        if (model.empty() || voices.empty() || tokens.empty() || input.empty() || output.empty()) {
+            throw std::runtime_error("Kokoro model, voices, tokens, text and output paths are required.");
+        }
+        SherpaOnnxOfflineTtsConfig config{};
+        config.model.kokoro.model = model.c_str();
+        config.model.kokoro.voices = voices.c_str();
+        config.model.kokoro.tokens = tokens.c_str();
+        config.model.kokoro.lexicon = lexicon.empty() ? nullptr : lexicon.c_str();
+        config.model.kokoro.lang = language.empty() ? nullptr : language.c_str();
+        config.model.kokoro.length_scale = 1.0f;
+        config.model.num_threads = 2;
+        config.model.provider = "cpu";
+        config.max_num_sentences = 2;
+        config.silence_scale = 0.2f;
+
+        tts = SherpaOnnxCreateOfflineTts(&config);
+        if (tts == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not load the Kokoro TTS model.");
+        }
+        const auto speakers = SherpaOnnxOfflineTtsNumSpeakers(tts);
+        const auto selected_speaker = std::clamp(
+            static_cast<int32_t>(speaker_id), 0, std::max(0, speakers - 1));
+        const auto speech_rate = std::clamp(speed, 0.5f, 2.0f);
+        audio = SherpaOnnxOfflineTtsGenerate(
+            tts, input.c_str(), selected_speaker, speech_rate);
+        if (audio == nullptr) {
+            throw std::runtime_error("Kokoro TTS did not generate audio.");
+        }
+        write_wav(output, *audio);
+        SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio);
+        SherpaOnnxDestroyOfflineTts(tts);
+        tts_error.clear();
+        return JNI_TRUE;
+    } catch (const std::exception& error) {
+        tts_error = error.what();
+        if (audio != nullptr) SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio);
+        if (tts != nullptr) SherpaOnnxDestroyOfflineTts(tts);
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeSynthesizeMatchaTts(
+    JNIEnv* env,
+    jobject,
+    jstring acoustic_model_path,
+    jstring vocoder_path,
+    jstring lexicon_path,
+    jstring tokens_path,
+    jstring text,
+    jstring output_path,
+    jint speaker_id,
+    jfloat speed) {
+    const SherpaOnnxOfflineTts* tts = nullptr;
+    const SherpaOnnxGeneratedAudio* audio = nullptr;
+    try {
+        const auto acoustic = read_string(env, acoustic_model_path);
+        const auto vocoder = read_string(env, vocoder_path);
+        const auto lexicon = read_string(env, lexicon_path);
+        const auto tokens = read_string(env, tokens_path);
+        const auto input = read_string(env, text);
+        const auto output = read_string(env, output_path);
+        if (acoustic.empty() || vocoder.empty() || tokens.empty() || input.empty() || output.empty()) {
+            throw std::runtime_error("Matcha acoustic_model, vocoder, tokens, text and output paths are required.");
+        }
+        SherpaOnnxOfflineTtsConfig config{};
+        config.model.matcha.acoustic_model = acoustic.c_str();
+        config.model.matcha.vocoder = vocoder.c_str();
+        config.model.matcha.lexicon = lexicon.empty() ? nullptr : lexicon.c_str();
+        config.model.matcha.tokens = tokens.c_str();
+        config.model.matcha.noise_scale = 0.667f;
+        config.model.matcha.length_scale = 1.0f;
+        config.model.num_threads = 2;
+        config.model.provider = "cpu";
+        config.max_num_sentences = 2;
+        config.silence_scale = 0.2f;
+
+        tts = SherpaOnnxCreateOfflineTts(&config);
+        if (tts == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not load the Matcha TTS model.");
+        }
+        const auto speakers = SherpaOnnxOfflineTtsNumSpeakers(tts);
+        const auto selected_speaker = std::clamp(
+            static_cast<int32_t>(speaker_id), 0, std::max(0, speakers - 1));
+        const auto speech_rate = std::clamp(speed, 0.5f, 2.0f);
+        audio = SherpaOnnxOfflineTtsGenerate(
+            tts, input.c_str(), selected_speaker, speech_rate);
+        if (audio == nullptr) {
+            throw std::runtime_error("Matcha TTS did not generate audio.");
+        }
+        write_wav(output, *audio);
+        SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio);
+        SherpaOnnxDestroyOfflineTts(tts);
+        tts_error.clear();
+        return JNI_TRUE;
+    } catch (const std::exception& error) {
+        tts_error = error.what();
+        if (audio != nullptr) SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio);
+        if (tts != nullptr) SherpaOnnxDestroyOfflineTts(tts);
+        return JNI_FALSE;
+    }
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_app_lingora_lingora_1ai_MainActivity_nativeTtsError(
     JNIEnv* env,

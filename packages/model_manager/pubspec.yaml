@@ -1,0 +1,21 @@
+name: model_manager
+description: Lingora AI model_manager package.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  app_core:
+    path: ../app_core
+  model_registry:
+    path: ../model_registry
+  local_database:
+    path: ../local_database
+  archive: ^4.7.1
+  crypto: 3.0.8
+  path_provider: 2.1.6
+dev_dependencies:
+  flutter_lints: 6.0.0

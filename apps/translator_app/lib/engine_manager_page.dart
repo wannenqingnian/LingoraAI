@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart' hide Text;
 
-import 'engine_manager.dart';
-import 'model_catalog_repository.dart';
-import 'unified_model_catalog.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:inference_scheduler/inference_scheduler.dart';
+import 'package:model_manager/model_manager.dart';
+import 'package:model_registry/model_registry.dart';
+import 'package:design_system/design_system.dart';
+import 'package:localization/localization.dart';
 
 class EngineManagerPage extends StatefulWidget {
   const EngineManagerPage({super.key});

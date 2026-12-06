@@ -5,11 +5,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
-import 'model_downloader.dart';
-import 'model_registry.dart';
-import 'network_policy.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:model_manager/model_manager.dart';
+import 'package:model_registry/model_registry.dart';
+import 'package:app_core/app_core.dart';
+import 'package:design_system/design_system.dart';
+import 'package:localization/localization.dart';
 
 class ModelCenter extends StatefulWidget {
   const ModelCenter({

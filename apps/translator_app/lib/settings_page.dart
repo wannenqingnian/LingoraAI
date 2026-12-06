@@ -6,24 +6,18 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
 import 'package:flutter/widgets.dart' as widgets;
 
-import 'app_theme.dart';
-import 'cloud_translation_provider.dart';
-import 'device_resources.dart';
+import 'package:design_system/design_system.dart';
+import 'package:translation_service/translation_service.dart';
+import 'package:platform_interface/platform_interface.dart';
 import 'engine_manager_page.dart';
-import 'history_store.dart';
-import 'interface_language.dart';
-import 'l10n/app_localizations.dart';
-import 'local_engine.dart';
-import 'network_policy.dart';
-import 'ocr_models.dart';
+import 'package:local_database/local_database.dart';
+import 'package:localization/localization.dart';
+import 'package:inference_scheduler/inference_scheduler.dart';
+import 'package:app_core/app_core.dart';
+import 'package:model_registry/model_registry.dart';
 import 'model_catalog_page.dart';
-import 'model_download_queue.dart';
-import 'speech_resources.dart';
-import 'speech_service.dart';
-import 'translation_mode.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
-import 'unified_model_catalog.dart';
+import 'package:model_manager/model_manager.dart';
+import 'package:asr_service/asr_service.dart';
 
 const _hardwareLabels = {
   'core': '核心',
@@ -90,6 +84,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _experimentalGpu = false;
   TranslationMode _translationMode = TranslationMode.local;
   bool? _automaticTranslation;
+  bool _crossSegmentContext = true;
   String? _interfaceLanguage;
   late AppThemeSettings _themeSettings;
   bool _updating = false;
@@ -185,10 +180,13 @@ class _SettingsPageState extends State<SettingsPage> {
       final settings = await widget.store.translationModeSettings();
       final automaticTranslation = await widget.store
           .automaticTranslationEnabled();
+      final crossSegmentContext = await widget.store
+          .crossSegmentContextEnabled();
       if (!mounted) return;
       setState(() {
         _translationMode = settings.mode;
         _automaticTranslation = automaticTranslation;
+        _crossSegmentContext = crossSegmentContext;
         _cloudEndpoint.text = settings.endpoint;
         _cloudProvider.text = settings.provider;
         _cloudModel.text = settings.model;
@@ -728,6 +726,29 @@ class _SettingsPageState extends State<SettingsPage> {
                           onChanged: _updating || _automaticTranslation == null
                               ? null
                               : _saveAutomaticTranslation,
+                        ),
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('长文本跨段上下文'),
+                          subtitle: const Text('分段翻译时参考前文与会话术语，提升长文连贯性'),
+                          value: _crossSegmentContext,
+                          onChanged: _updating
+                              ? null
+                              : (enabled) async {
+                                  setState(
+                                    () => _crossSegmentContext = enabled,
+                                  );
+                                  try {
+                                    await widget.store
+                                        .setCrossSegmentContextEnabled(enabled);
+                                  } catch (_) {
+                                    if (mounted) {
+                                      setState(
+                                        () => _crossSegmentContext = !enabled,
+                                      );
+                                    }
+                                  }
+                                },
                         ),
                         SegmentedButton<TranslationMode>(
                           showSelectedIcon: false,

@@ -9,24 +9,19 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'catalog_installer.dart';
-import 'glossary.dart';
-import 'history_store.dart';
-import 'language_names.dart';
+import 'package:model_manager/model_manager.dart';
+import 'package:translation_memory/translation_memory.dart';
+import 'package:local_database/local_database.dart';
+import 'package:localization/localization.dart';
 import 'live_ocr_page.dart';
-import 'local_engine.dart';
-import 'model_downloader.dart';
-import 'model_registry.dart';
-import 'ocr_image_viewport.dart';
-import 'ocr_models.dart';
-import 'ocr_region_editor.dart';
-import 'ocr_service.dart';
-import 'speech_service.dart';
-import 'translation_style.dart';
-import 'tts_playback.dart';
-import 'visual_ocr.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:inference_scheduler/inference_scheduler.dart';
+import 'package:model_registry/model_registry.dart';
+import 'package:image_processing/image_processing.dart';
+import 'package:ocr_service/ocr_service.dart';
+import 'package:asr_service/asr_service.dart';
+import 'package:app_core/app_core.dart';
+import 'package:tts_service/tts_service.dart';
+import 'package:design_system/design_system.dart';
 
 class OcrPage extends StatefulWidget {
   const OcrPage({

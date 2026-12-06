@@ -13,6 +13,6 @@
 
 Android x86_64 已通过模拟器端到端验收和 AOT 运行验收，ARM64 已通过 AOT 构建、架构及包结构校验。11 种界面语言包含 900 条已生成或人工校正的文案，主题页、硬件摘要和快捷提示已消除中英文或简繁回退。首页已移除本地模型卡片及模型中心、翻译风格、液态玻璃快捷标签，只保留可用状态；输入框提供翻译风格、粘贴、清空三个图标。液态玻璃的实时高斯模糊改为默认关闭的用户开关。在线翻译已接入 Google Cloud Translation、微软 Azure Translator（Bing 对应服务）、百度、DeepL 和自定义 HTTPS，协议测试通过，真实账号联调仍需凭据。全量 Flutter 测试为 28/28 个测试文件、110 个用例通过，静态分析为 0 error、4 info。
 
-后续仍需验收 GLM-OCR 实际推理、复杂版面与表格、高质量 Inpainting、连续相机移动场景、ARM64 真机上的模型性能、长时同传、功耗、温度和 NPU。Qwen3-ASR、Whisper、Fun-ASR-Nano、Kokoro、Supertonic、Matcha、GTCRN/RNNoise 和 WebRTC AEC 尚未接入。Google、Azure/Bing 与百度真实账号、正式远程模型目录和商店发布证书也待联调。900 条界面文案仍需各语种母语专业审校。
+后续仍需验收 GLM-OCR、Qwen3-ASR、Kokoro、Matcha 真机推理、复杂版面与表格、高质量 Inpainting、连续相机移动场景、ARM64 真机上的模型性能、长时同传、功耗、温度和 NPU。Fun-ASR-Nano、HunyuanOCR、MiniCPM-OCR、Surya、GTCRN/RNNoise 和 WebRTC AEC 尚未接入。Google、Azure/Bing 与百度真实账号、正式远程托管域名部署和商店发布证书也待联调。900 条界面文案仍需各语种母语专业审校。
 
 iOS 需要 macOS、Xcode 与真机。HarmonyOS 的验证还依赖 Flutter OHOS、DevEco 与兼容插件。引擎更新须随应用构建和发布。没有完成的平台与功能不得以静态界面或模拟结果代替验收。

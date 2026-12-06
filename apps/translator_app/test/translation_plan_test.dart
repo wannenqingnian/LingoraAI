@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/translation_plan.dart';
+import 'package:app_core/app_core.dart';
 
 String reconstruct(TranslationPlan plan) =>
     plan.segments.map((segment) => segment.before + segment.text).join() +

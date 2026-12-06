@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lingora_ai/interpretation_caption_list.dart';
-import 'package:lingora_ai/interpretation_session.dart';
+import 'package:audio_processing/audio_processing.dart';
 
 void main() {
   testWidgets('shows temporary and confirmed captions with clear control', (

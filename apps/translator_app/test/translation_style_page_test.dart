@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/translation_style.dart';
+import 'package:app_core/app_core.dart';
 import 'package:lingora_ai/translation_style_page.dart';
 
 void main() {

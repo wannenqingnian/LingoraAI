@@ -2,6 +2,15 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-06 Monorepo 15 子包重构、跨段上下文、离线语种检测、多模型适配与多镜像仓库（v0.1.9）
+
+- **15 子包 Monorepo + Riverpod + GoRouter**：根目录启用 Dart Pub Workspace（`pubspec.yaml`），严格按 §22 拆分为 15 个无循环依赖的 `packages/*` 子包（`app_core`、`platform_interface`、`translation_memory`、`audio_processing`、`localization`、`model_registry`、`design_system`、`image_processing`、`inference_scheduler`、`asr_service`、`local_database`、`tts_service`、`translation_service`、`model_manager`、`ocr_service`）；接入 `flutter_riverpod`（`lib/app_providers.dart`）与 `go_router`（`lib/app_router.dart`）。
+- **长文本跨段上下文与术语一致性**：新增 `CrossSegmentContextWindow`、`SessionTerminologyTracker` 与 `translatePlanWithContext`，分段翻译在 `n_ctx = 2048` 预算内自动携带前 1–2 段上下文与会话术语；SQLite 升级至 v19，在「设置 → 翻译模式」新增持久化开关（默认开启，随备份恢复）。
+- **离线文本语种检测**：新增统一 `LanguageDetector` 接口、`StatisticalLanguageDetector`（零依赖 Unicode 脚本 + 拉丁语系 N-gram/停用词检测）、`ModelBackedLanguageDetector` 与 `CompositeLanguageDetector`，接入首页 `auto` 源语种预检测与术语匹配。
+- **AI 模型生态扩展与统一 Adapter**：联网核验官方 LFS / GitHub Releases SHA-256 与文件大小，新增 `Hy-MT3 1.8B Q8_0`（verified）、`Qwen3-ASR 0.6B INT8`（candidate）、`Kokoro 多语种 TTS INT8 v1.1`（candidate）、`Matcha 中英双语 TTS`（candidate）；在 `native/ai_core/speech_jni.cpp` 与 `tts_jni.cpp` 新增 Whisper / Qwen3-ASR / Kokoro / Matcha JNI 推理入口，并在 Dart 层建立 `AsrAdapterRegistry` / `TtsAdapterRegistry` / `OcrAdapterRegistry`。
+- **多源镜像回退、自定义模型目录与签名发布脚本**：`ModelArtifact` 新增 `mirrorUrls` 与按偏好排序（自动回退 / Hugging Face / 国内 hf-mirror / ModelScope / 自定义 CDN）；`ModelDownloader` 支持网络/HTTP 失败时保留已下载进度自动切换备用镜像；`ModelCatalogPage` 目录设置新增镜像源偏好、自定义目录 HTTPS 地址与可选 Ed25519 公钥配置；新增离线 CLI 工具 `scripts/model_sync/sign_catalog.dart`（支持 `--keygen`、`--sign`、`--verify`）。
+- **校验结果**：`dart analyze packages` 0 问题；`flutter analyze --no-pub --no-fatal-infos` 0 错误 0 警告（保留 2 条既有 info）；全量 32 个 Flutter 测试文件共 134 条用例全部通过（批跑中 `cloud_translation_client_test.dart` 受 Windows 并发超时影响未完成，单独重跑 12/12 通过）；`0.1.9+10` 的 x86_64（`93,106,658` 字节，`versionCode` 4010）与 ARM64（`91,810,281` 字节，`versionCode` 2010）拆分 Release APK 通过 v2 签名、`zipalign` 4 字节对齐与 0 模型权重校验。新增候选模型（Qwen3-ASR / Kokoro / Matcha）、多镜像实网下载、iOS 与 HarmonyOS 仍待真机/对应平台验收。
+
 ## 2026-12-06 本地翻译默认恢复 CPU 大核与 UTF-8 容错解码（v0.1.8）
 
 - 真机反馈定位：`v0.1.7` 默认为 `Hy-MT3` 开启 `n_gpu_layers = 99`（Vulkan GPU）后，移动端统一内存与 GPU 驱动开销导致翻译慢于 CPU，并在多段落长文本场景触发移动端 Vulkan 精度/词元异常（乱码输出与 `FormatException: Missing extension byte`）。

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/interpretation_session.dart';
+import 'package:audio_processing/audio_processing.dart';
 
 void main() {
   test('keeps temporary subtitles incremental and confirms them once', () {

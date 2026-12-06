@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/ocr_image_viewport.dart';
+import 'package:image_processing/image_processing.dart';
 
 void main() {
   testWidgets('comparison changes preview pixels without changing export', (

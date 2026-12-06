@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/model_catalog_repository.dart';
-import 'package:lingora_ai/unified_model_catalog.dart';
+import 'package:model_manager/model_manager.dart';
+import 'package:model_registry/model_registry.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

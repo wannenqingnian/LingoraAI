@@ -7,22 +7,18 @@ import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
 import 'package:flutter/services.dart';
 
 import 'interpretation_caption_list.dart';
-import 'interpretation_session.dart';
-import 'language_names.dart';
-import 'local_engine.dart';
-import 'glossary.dart';
-import 'history_store.dart';
+import 'package:audio_processing/audio_processing.dart';
+import 'package:localization/localization.dart';
+import 'package:inference_scheduler/inference_scheduler.dart';
+import 'package:translation_memory/translation_memory.dart';
+import 'package:local_database/local_database.dart';
 import 'model_catalog_page.dart';
-import 'model_downloader.dart';
-import 'model_registry.dart';
-import 'network_policy.dart';
-import 'speech_resources.dart';
-import 'speech_service.dart';
-import 'translation_plan.dart';
-import 'translation_style.dart';
-import 'tts_playback.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:model_manager/model_manager.dart';
+import 'package:model_registry/model_registry.dart';
+import 'package:app_core/app_core.dart';
+import 'package:asr_service/asr_service.dart';
+import 'package:tts_service/tts_service.dart';
+import 'package:design_system/design_system.dart';
 
 class SpeechPage extends StatefulWidget {
   const SpeechPage({

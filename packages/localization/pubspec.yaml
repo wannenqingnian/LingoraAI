@@ -1,0 +1,19 @@
+name: localization
+description: Lingora AI localization package.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  app_core:
+    path: ../app_core
+  intl: ^0.20.3
+dev_dependencies:
+  flutter_lints: 6.0.0
+flutter:
+  generate: true

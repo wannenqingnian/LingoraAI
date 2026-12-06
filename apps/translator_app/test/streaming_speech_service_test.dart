@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/speech_service.dart';
+import 'package:asr_service/asr_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

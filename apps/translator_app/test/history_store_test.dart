@@ -1,9 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/history_store.dart';
-import 'package:lingora_ai/translation_mode.dart';
-import 'package:lingora_ai/translation_style.dart';
+import 'package:local_database/local_database.dart';
+import 'package:app_core/app_core.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

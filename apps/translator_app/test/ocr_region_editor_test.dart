@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/ocr_region_editor.dart';
+import 'package:image_processing/image_processing.dart';
 
 void main() {
   testWidgets('region edits apply, cancel and restore independently', (

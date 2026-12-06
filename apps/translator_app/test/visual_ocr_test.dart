@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/ocr_service.dart';
-import 'package:lingora_ai/visual_ocr.dart';
+import 'package:ocr_service/ocr_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
 
-import 'translation_style.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:app_core/app_core.dart';
+import 'package:design_system/design_system.dart';
+import 'package:localization/localization.dart';
 
 class TranslationStylePage extends StatefulWidget {
   const TranslationStylePage({

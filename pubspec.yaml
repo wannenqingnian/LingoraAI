@@ -1,0 +1,21 @@
+name: lingora_ai_workspace
+publish_to: none
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+workspace:
+  - apps/translator_app
+  - packages/app_core
+  - packages/platform_interface
+  - packages/translation_memory
+  - packages/audio_processing
+  - packages/localization
+  - packages/model_registry
+  - packages/design_system
+  - packages/image_processing
+  - packages/inference_scheduler
+  - packages/asr_service
+  - packages/local_database
+  - packages/tts_service
+  - packages/translation_service
+  - packages/model_manager
+  - packages/ocr_service

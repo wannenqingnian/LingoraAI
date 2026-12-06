@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/speech_service.dart';
-import 'package:lingora_ai/tts_playback.dart';
+import 'package:asr_service/asr_service.dart';
+import 'package:tts_service/tts_service.dart';
 
 void main() {
   test(

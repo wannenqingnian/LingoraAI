@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/model_registry.dart';
-import 'package:lingora_ai/translation_style.dart';
+import 'package:model_registry/model_registry.dart';
+import 'package:app_core/app_core.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -1,0 +1,21 @@
+name: tts_service
+description: Lingora AI tts_service package.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  app_core:
+    path: ../app_core
+  platform_interface:
+    path: ../platform_interface
+  model_registry:
+    path: ../model_registry
+  asr_service:
+    path: ../asr_service
+  characters: 1.4.1
+dev_dependencies:
+  flutter_lints: 6.0.0

@@ -1,0 +1,11 @@
+name: app_core
+description: Lingora AI app_core package.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+dependencies:
+  characters: 1.4.1
+dev_dependencies:
+  flutter_lints: 6.0.0

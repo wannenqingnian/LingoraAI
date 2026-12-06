@@ -1,0 +1,10 @@
+name: translation_memory
+description: Lingora AI translation_memory package.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+dependencies:
+dev_dependencies:
+  flutter_lints: 6.0.0

@@ -4,106 +4,125 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'app_theme.dart';
-import 'cloud_translation_client.dart';
-import 'cloud_translation_provider.dart';
+import 'app_providers.dart';
+import 'app_router.dart';
+
+import 'package:design_system/design_system.dart';
+import 'package:translation_service/translation_service.dart';
 import 'conversation_page.dart';
-import 'device_resources.dart';
-import 'glossary.dart';
+import 'package:platform_interface/platform_interface.dart';
+import 'package:translation_memory/translation_memory.dart';
 import 'glossary_page.dart';
 import 'history_page.dart';
-import 'history_store.dart';
-import 'interface_language.dart';
-import 'l10n/app_localizations.dart';
-import 'language_names.dart';
+import 'package:local_database/local_database.dart';
+import 'package:localization/localization.dart';
 import 'language_picker.dart';
-import 'local_engine.dart';
-import 'model_catalog_repository.dart';
+import 'package:inference_scheduler/inference_scheduler.dart';
+import 'package:model_manager/model_manager.dart';
 import 'model_center.dart';
-import 'model_download_queue.dart';
-import 'model_registry.dart';
-import 'network_policy.dart';
+import 'package:model_registry/model_registry.dart';
+import 'package:app_core/app_core.dart';
 import 'ocr_page.dart';
 import 'settings_page.dart';
 import 'speech_page.dart';
-import 'speech_service.dart';
-import 'translation_plan.dart';
-import 'translation_mode.dart';
-import 'translation_router.dart';
-import 'translation_style.dart';
+import 'package:asr_service/asr_service.dart';
 import 'translation_style_page.dart';
-import 'tts_playback.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:tts_service/tts_service.dart';
 
 void main() => runApp(const LingoraApp());
 
-class LingoraApp extends StatefulWidget {
+class LingoraApp extends StatelessWidget {
   const LingoraApp({super.key, this.initialTheme});
 
   final AppThemeSettings? initialTheme;
 
   @override
-  State<LingoraApp> createState() => _LingoraAppState();
+  Widget build(BuildContext context) {
+    return ProviderScope(
+      overrides: [
+        if (initialTheme != null)
+          themeSettingsProvider.overrideWith(
+            (_) => ThemeSettingsNotifier(initialTheme!),
+          ),
+      ],
+      child: const _LingoraAppView(),
+    );
+  }
 }
 
-class _LingoraAppState extends State<LingoraApp> {
-  Locale? _locale;
-  late AppThemeSettings _themeSettings;
+class _LingoraAppView extends ConsumerStatefulWidget {
+  const _LingoraAppView();
+
+  @override
+  ConsumerState<_LingoraAppView> createState() => _LingoraAppViewState();
+}
+
+class _LingoraAppViewState extends ConsumerState<_LingoraAppView> {
+  late final GoRouter _router;
 
   @override
   void initState() {
     super.initState();
-    _themeSettings = widget.initialTheme ?? defaultAppThemeSettings;
-  }
-
-  void _setInterfaceLanguage(String tag) {
-    final locale = interfaceLocale(tag);
-    if (locale != _locale) setState(() => _locale = locale);
-  }
-
-  void _setThemeSettings(AppThemeSettings settings) {
-    if (settings != _themeSettings) {
-      setState(() => _themeSettings = settings);
-    }
+    _router = createLingoraRouter(
+      homeBuilder: (_) => Consumer(
+        builder: (context, ref, _) {
+          final themeSettings = ref.watch(themeSettingsProvider);
+          return TranslatorPage(
+            onInterfaceLanguageChanged: (tag) =>
+                ref.read(interfaceLanguageProvider.notifier).setTag(tag),
+            themeSettings: themeSettings,
+            onThemeSettingsChanged: (settings) =>
+                ref.read(themeSettingsProvider.notifier).update(settings),
+          );
+        },
+      ),
+    );
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Lingora AI',
-    debugShowCheckedModeBanner: false,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    locale: _locale,
-    builder: (context, child) {
-      UiText.activateLocale(
-        Localizations.maybeLocaleOf(context) ?? const Locale('zh'),
-      );
-      return UiText.enableLocalization(child!);
-    },
-    localeListResolutionCallback: (preferred, _) =>
-        resolveSystemInterfaceLocale(preferred),
-    themeMode: _themeSettings.mode,
-    theme: LingoraTheme.build(
-      style: _themeSettings.style,
-      accent: _themeSettings.accent,
-      brightness: Brightness.light,
-      glassBlurEnabled: _themeSettings.glassBlurEnabled,
-    ),
-    darkTheme: LingoraTheme.build(
-      style: _themeSettings.style,
-      accent: _themeSettings.accent,
-      brightness: Brightness.dark,
-      glassBlurEnabled: _themeSettings.glassBlurEnabled,
-    ),
-    home: TranslatorPage(
-      onInterfaceLanguageChanged: _setInterfaceLanguage,
-      themeSettings: _themeSettings,
-      onThemeSettingsChanged: _setThemeSettings,
-    ),
-  );
+  void dispose() {
+    _router.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final locale = ref.watch(interfaceLocaleProvider);
+    final themeSettings = ref.watch(themeSettingsProvider);
+    return MaterialApp.router(
+      title: 'Lingora AI',
+      debugShowCheckedModeBanner: false,
+      routerConfig: _router,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: locale,
+      builder: (context, child) {
+        UiText.activateLocale(
+          Localizations.maybeLocaleOf(context) ?? const Locale('zh'),
+        );
+        return UiText.enableLocalization(child!);
+      },
+      localeListResolutionCallback: (preferred, _) =>
+          resolveSystemInterfaceLocale(preferred),
+      themeMode: themeSettings.mode,
+      theme: LingoraTheme.build(
+        style: themeSettings.style,
+        accent: themeSettings.accent,
+        brightness: Brightness.light,
+        glassBlurEnabled: themeSettings.glassBlurEnabled,
+      ),
+      darkTheme: LingoraTheme.build(
+        style: themeSettings.style,
+        accent: themeSettings.accent,
+        brightness: Brightness.dark,
+        glassBlurEnabled: themeSettings.glassBlurEnabled,
+      ),
+    );
+  }
 }
 
 class TranslatorPage extends StatefulWidget {
@@ -129,6 +148,7 @@ class _TranslatorPageState extends State<TranslatorPage>
   static const _translationDebounce = Duration(milliseconds: 650);
   final _input = TextEditingController();
   final _engine = const LocalEngine();
+  final _languageDetector = const CompositeLanguageDetector();
   final _speech = const AndroidSpeechService();
   late final TtsPlaybackController _playback;
   final _recorder = const AndroidAudioRecorder();
@@ -142,6 +162,7 @@ class _TranslatorPageState extends State<TranslatorPage>
   Timer? _automaticTranslationTimer;
   TextEditingValue _lastInput = TextEditingValue.empty;
   bool? _automaticTranslation;
+  var _crossSegmentContext = true;
   var _hasStartedTranslation = false;
   String _result = '';
   String? _message;
@@ -222,24 +243,36 @@ class _TranslatorPageState extends State<TranslatorPage>
         // Language selection still works when local preferences are unavailable.
       }
       if (!mounted) return;
-      final selected = await Navigator.of(context).push<String>(
-        MaterialPageRoute(
-          fullscreenDialog: true,
-          builder: (context) {
-            final strings = AppLocalizations.of(context)!;
-            return LanguagePicker(
-              title: source
-                  ? strings.chooseSourceLanguage
-                  : strings.chooseTargetLanguage,
-              languages: languages,
-              selected: source ? _source : _target,
-              pinned: preferences.pinned,
-              recent: _incognito ? const [] : preferences.recent,
-              onPin: store?.pinLanguage,
+      final strings = AppLocalizations.of(context)!;
+      final selected = GoRouter.maybeOf(context) != null
+          ? await context.push<String>(
+              LingoraRoutes.languagePicker,
+              extra: LanguagePickerRouteArgs(
+                title: source
+                    ? strings.chooseSourceLanguage
+                    : strings.chooseTargetLanguage,
+                languages: languages,
+                selected: source ? _source : _target,
+                pinned: preferences.pinned,
+                recent: _incognito ? const [] : preferences.recent,
+                onPin: store?.pinLanguage,
+              ),
+            )
+          : await Navigator.of(context).push<String>(
+              MaterialPageRoute(
+                fullscreenDialog: true,
+                builder: (_) => LanguagePicker(
+                  title: source
+                      ? strings.chooseSourceLanguage
+                      : strings.chooseTargetLanguage,
+                  languages: languages,
+                  selected: source ? _source : _target,
+                  pinned: preferences.pinned,
+                  recent: _incognito ? const [] : preferences.recent,
+                  onPin: store?.pinLanguage,
+                ),
+              ),
             );
-          },
-        ),
-      );
       if (selected == null || !mounted) return;
       await _setTranslationLanguages(
         source ? selected : _source,
@@ -279,14 +312,22 @@ class _TranslatorPageState extends State<TranslatorPage>
     try {
       final store = await _openHistory();
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (context) => HistoryPage(
-            store: store,
-            languages: {'auto': '自动识别', ...?_model?.languages},
-          ),
-        ),
+      final historyArgs = HistoryRouteArgs(
+        store: store,
+        languages: {'auto': '自动识别', ...?_model?.languages},
       );
+      if (GoRouter.maybeOf(context) != null) {
+        await context.push<void>(LingoraRoutes.history, extra: historyArgs);
+      } else {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => HistoryPage(
+              store: historyArgs.store,
+              languages: historyArgs.languages,
+            ),
+          ),
+        );
+      }
       if (mounted) await _loadPreferences();
       final id = _historyId;
       if (id != null) {
@@ -313,23 +354,40 @@ class _TranslatorPageState extends State<TranslatorPage>
       final modelFile = await model.file;
       final store = await _openHistory();
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => SpeechPage(
-            recorder: _recorder,
-            tts: _speech,
-            engine: _engine,
-            model: model,
-            modelFile: modelFile,
-            languages: model.languages,
-            source: _source,
-            target: _target,
-            preferences: _preferences,
-            incognito: _incognito,
-            store: store,
-          ),
-        ),
+      final speechArgs = SpeechRouteArgs(
+        recorder: _recorder,
+        tts: _speech,
+        engine: _engine,
+        model: model,
+        modelFile: modelFile,
+        languages: model.languages,
+        source: _source,
+        target: _target,
+        preferences: _preferences,
+        incognito: _incognito,
+        store: store,
       );
+      if (GoRouter.maybeOf(context) != null) {
+        await context.push<void>(LingoraRoutes.speech, extra: speechArgs);
+      } else {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => SpeechPage(
+              recorder: speechArgs.recorder,
+              tts: speechArgs.tts,
+              engine: speechArgs.engine,
+              model: speechArgs.model,
+              modelFile: speechArgs.modelFile,
+              languages: speechArgs.languages,
+              source: speechArgs.source,
+              target: speechArgs.target,
+              preferences: speechArgs.preferences,
+              incognito: speechArgs.incognito,
+              store: speechArgs.store,
+            ),
+          ),
+        );
+      }
       if (mounted) await _loadPreferences();
     } catch (error) {
       if (mounted) setState(() => _message = '无法打开语音翻译 · $error');
@@ -346,21 +404,36 @@ class _TranslatorPageState extends State<TranslatorPage>
       final store = await _openHistory();
       final modelFile = await model.file;
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => OcrPage(
-            engine: _engine,
-            translationModel: model,
-            translationModelFile: modelFile,
-            store: store,
-            languages: model.languages,
-            source: _source,
-            target: _target,
-            preferences: _preferences,
-            incognito: _incognito,
-          ),
-        ),
+      final ocrArgs = OcrRouteArgs(
+        engine: _engine,
+        translationModel: model,
+        translationModelFile: modelFile,
+        store: store,
+        languages: model.languages,
+        source: _source,
+        target: _target,
+        preferences: _preferences,
+        incognito: _incognito,
       );
+      if (GoRouter.maybeOf(context) != null) {
+        await context.push<void>(LingoraRoutes.ocr, extra: ocrArgs);
+      } else {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => OcrPage(
+              engine: ocrArgs.engine,
+              translationModel: ocrArgs.translationModel,
+              translationModelFile: ocrArgs.translationModelFile,
+              store: ocrArgs.store,
+              languages: ocrArgs.languages,
+              source: ocrArgs.source,
+              target: ocrArgs.target,
+              preferences: ocrArgs.preferences,
+              incognito: ocrArgs.incognito,
+            ),
+          ),
+        );
+      }
     } catch (error) {
       if (mounted) setState(() => _message = '无法打开拍照翻译 · $error');
     } finally {
@@ -376,23 +449,43 @@ class _TranslatorPageState extends State<TranslatorPage>
       final modelFile = await model.file;
       final store = await _openHistory();
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => ConversationPage(
-            recorder: _recorder,
-            tts: _speech,
-            engine: _engine,
-            model: model,
-            modelFile: modelFile.path,
-            store: store,
-            languages: model.languages,
-            source: _source,
-            target: _target,
-            preferences: _preferences,
-            incognito: _incognito,
-          ),
-        ),
+      final conversationArgs = ConversationRouteArgs(
+        recorder: _recorder,
+        tts: _speech,
+        engine: _engine,
+        model: model,
+        modelFile: modelFile.path,
+        store: store,
+        languages: model.languages,
+        source: _source,
+        target: _target,
+        preferences: _preferences,
+        incognito: _incognito,
       );
+      if (GoRouter.maybeOf(context) != null) {
+        await context.push<void>(
+          LingoraRoutes.conversation,
+          extra: conversationArgs,
+        );
+      } else {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => ConversationPage(
+              recorder: conversationArgs.recorder,
+              tts: conversationArgs.tts,
+              engine: conversationArgs.engine,
+              model: conversationArgs.model,
+              modelFile: conversationArgs.modelFile,
+              store: conversationArgs.store,
+              languages: conversationArgs.languages,
+              source: conversationArgs.source,
+              target: conversationArgs.target,
+              preferences: conversationArgs.preferences,
+              incognito: conversationArgs.incognito,
+            ),
+          ),
+        );
+      }
     } catch (error) {
       if (mounted) setState(() => _message = '无法打开面对面对话 · $error');
     } finally {
@@ -406,34 +499,54 @@ class _TranslatorPageState extends State<TranslatorPage>
     try {
       final store = await _openHistory();
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => SettingsPage(
-            store: store,
-            modelName: _model?.name ?? '未配置本地模型',
-            modelInstalled: _installed,
-            initialApiKey:
-                _cloudApiKeyEndpoint == _translationModeSettings.endpoint
-                ? _cloudApiKey
-                : '',
-            onSessionApiKeyChanged: (endpoint, key) {
-              if (mounted) {
-                setState(() {
-                  _cloudApiKeyEndpoint = endpoint;
-                  _cloudApiKey = key;
-                });
-              }
-            },
-            onOpenModelCenter: _showModelCenter,
-            onOpenGlossary: _showGlossary,
-            onOpenStyle: _showTranslationStyle,
-            onInterfaceLanguageChanged: widget.onInterfaceLanguageChanged,
-            onAutomaticTranslationChanged: _setAutomaticTranslation,
-            themeSettings: widget.themeSettings,
-            onThemeSettingsChanged: _applyThemeSettings,
-          ),
-        ),
+      final settingsArgs = SettingsRouteArgs(
+        store: store,
+        modelName: _model?.name ?? '未配置本地模型',
+        modelInstalled: _installed,
+        initialApiKey:
+            _cloudApiKeyEndpoint == _translationModeSettings.endpoint
+            ? _cloudApiKey
+            : '',
+        onSessionApiKeyChanged: (endpoint, key) {
+          if (mounted) {
+            setState(() {
+              _cloudApiKeyEndpoint = endpoint;
+              _cloudApiKey = key;
+            });
+          }
+        },
+        onOpenModelCenter: _showModelCenter,
+        onOpenGlossary: _showGlossary,
+        onOpenStyle: _showTranslationStyle,
+        onInterfaceLanguageChanged: widget.onInterfaceLanguageChanged,
+        onAutomaticTranslationChanged: _setAutomaticTranslation,
+        themeSettings: widget.themeSettings,
+        onThemeSettingsChanged: _applyThemeSettings,
       );
+      if (GoRouter.maybeOf(context) != null) {
+        await context.push<void>(LingoraRoutes.settings, extra: settingsArgs);
+      } else {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => SettingsPage(
+              store: settingsArgs.store,
+              modelName: settingsArgs.modelName,
+              modelInstalled: settingsArgs.modelInstalled,
+              initialApiKey: settingsArgs.initialApiKey,
+              onSessionApiKeyChanged: settingsArgs.onSessionApiKeyChanged,
+              onOpenModelCenter: settingsArgs.onOpenModelCenter,
+              onOpenGlossary: settingsArgs.onOpenGlossary,
+              onOpenStyle: settingsArgs.onOpenStyle,
+              onInterfaceLanguageChanged:
+                  settingsArgs.onInterfaceLanguageChanged,
+              onAutomaticTranslationChanged:
+                  settingsArgs.onAutomaticTranslationChanged,
+              themeSettings: settingsArgs.themeSettings,
+              onThemeSettingsChanged: settingsArgs.onThemeSettingsChanged,
+            ),
+          ),
+        );
+      }
       if (mounted) {
         await _loadModel();
         await _loadPreferences(loadLanguages: true);
@@ -475,16 +588,26 @@ class _TranslatorPageState extends State<TranslatorPage>
     try {
       final store = await _openHistory();
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => GlossaryPage(
-            store: store,
-            languages: model.languages,
-            source: _source,
-            target: _target,
-          ),
-        ),
+      final glossaryArgs = GlossaryRouteArgs(
+        store: store,
+        languages: model.languages,
+        source: _source,
+        target: _target,
       );
+      if (GoRouter.maybeOf(context) != null) {
+        await context.push<void>(LingoraRoutes.glossary, extra: glossaryArgs);
+      } else {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => GlossaryPage(
+              store: glossaryArgs.store,
+              languages: glossaryArgs.languages,
+              source: glossaryArgs.source,
+              target: glossaryArgs.target,
+            ),
+          ),
+        );
+      }
     } catch (_) {
       if (mounted) setState(() => _message = '无法打开术语库。');
     } finally {
@@ -498,17 +621,25 @@ class _TranslatorPageState extends State<TranslatorPage>
     try {
       final store = await _openHistory();
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => TranslationStylePage(
-            initial: _preferences,
-            onSave: (preferences) async {
-              await store.setTranslationPreferences(preferences);
-              if (mounted) setState(() => _preferences = preferences);
-            },
-          ),
-        ),
+      final styleArgs = StyleRouteArgs(
+        initial: _preferences,
+        onSave: (preferences) async {
+          await store.setTranslationPreferences(preferences);
+          if (mounted) setState(() => _preferences = preferences);
+        },
       );
+      if (GoRouter.maybeOf(context) != null) {
+        await context.push<void>(LingoraRoutes.style, extra: styleArgs);
+      } else {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => TranslationStylePage(
+              initial: styleArgs.initial,
+              onSave: styleArgs.onSave,
+            ),
+          ),
+        );
+      }
     } catch (_) {
       if (mounted) setState(() => _message = '无法打开翻译风格。');
     } finally {
@@ -721,11 +852,13 @@ class _TranslatorPageState extends State<TranslatorPage>
       final modelUpdates = await store.modelUpdateSettings();
       final translationMode = await store.translationModeSettings();
       final automaticTranslation = await store.automaticTranslationEnabled();
+      final crossSegmentContext = await store.crossSegmentContextEnabled();
       NetworkPolicy.strictOffline = maintenance.strictOffline;
       if (mounted) {
         setState(() {
           _preferences = preferences;
           _ttsPreferences = ttsPreferences;
+          _crossSegmentContext = crossSegmentContext;
           if (_translationModeSettings != translationMode) {
             _automaticTranslationTimer?.cancel();
           }
@@ -876,12 +1009,25 @@ class _TranslatorPageState extends State<TranslatorPage>
     }
     setState(() => _openingModelCenter = true);
     try {
-      final import = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          builder: (_) =>
-              ModelCenter(model: model, installed: _installed, file: file),
-        ),
+      final centerArgs = ModelCenterRouteArgs(
+        model: model,
+        installed: _installed,
+        file: file,
       );
+      final import = GoRouter.maybeOf(context) != null
+          ? await context.push<bool>(
+              LingoraRoutes.modelCenter,
+              extra: centerArgs,
+            )
+          : await Navigator.of(context).push<bool>(
+              MaterialPageRoute(
+                builder: (_) => ModelCenter(
+                  model: centerArgs.model,
+                  installed: centerArgs.installed,
+                  file: centerArgs.file,
+                ),
+              ),
+            );
       if (!mounted) return;
       final installed =
           await file.exists() && await file.length() == model.sizeBytes;
@@ -917,7 +1063,19 @@ class _TranslatorPageState extends State<TranslatorPage>
       _favorite = false;
       _showSlowNotice = false;
     });
-    final sourceLanguage = _source;
+    final rawSourceLanguage = _source;
+    var sourceLanguage = rawSourceLanguage;
+    if (rawSourceLanguage == 'auto') {
+      final detected = await _languageDetector.detect(
+        text,
+        supportedLanguages: model?.languages.keys.toSet(),
+      );
+      if (detected != null &&
+          detected.confidence >= 0.72 &&
+          detected.language != _target) {
+        sourceLanguage = detected.language;
+      }
+    }
     final targetLanguage = _target;
     final incognito = _incognito;
     final request = ++_translationRequest;
@@ -988,10 +1146,6 @@ class _TranslatorPageState extends State<TranslatorPage>
         memoryEntries,
         allMatchedGlossary,
       );
-      final memories = [
-        for (final entry in filteredMemories)
-          '`${entry.source}` translates to `${entry.target}`',
-      ];
       void showSegment(int index) {
         if (count > 1 && mounted && request == _translationRequest) {
           setState(() => _message = '正在翻译第 $index / $count 段');
@@ -1004,31 +1158,21 @@ class _TranslatorPageState extends State<TranslatorPage>
         if (localModel == null || localFile == null) {
           throw StateError('本地翻译模型未安装。');
         }
-        yield* _engine
-            .translatePlan(
-              localFile.path,
-              (
-                segments: [
-                  for (var i = 0; i < plan.segments.length; i++)
-                    (
-                      before: plan.segments[i].before,
-                      text: localModel.prompt(
-                        targetLanguage,
-                        plan.segments[i].text,
-                        source: sourceLanguage,
-                        glossary: segmentGlossary[i],
-                        memories: memories,
-                        preferences: _preferences,
-                      ),
-                    ),
-                ],
-                after: plan.after,
-              ),
-              onSegment: count > 1 ? showSegment : null,
-              cancelSignal: cancellation.future,
-              allowReuse: !_incognito,
-            )
-            .decodeText();
+        yield* translatePlanWithContext(
+          engine: _engine,
+          modelPath: localFile.path,
+          model: localModel,
+          plan: plan,
+          sourceLanguage: sourceLanguage,
+          targetLanguage: targetLanguage,
+          segmentGlossary: segmentGlossary,
+          baseMemories: filteredMemories,
+          preferences: _preferences,
+          enableCrossSegmentContext: _crossSegmentContext,
+          allowReuse: !_incognito,
+          onSegment: count > 1 ? showSegment : null,
+          cancelSignal: cancellation.future,
+        );
       }
 
       Stream<String> runCloud() async* {

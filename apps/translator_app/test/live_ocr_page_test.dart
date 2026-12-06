@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lingora_ai/live_ocr_page.dart';
-import 'package:lingora_ai/ocr_service.dart';
+import 'package:ocr_service/ocr_service.dart';
 
 void main() {
   testWidgets('pausing ignores an in-flight frame and releases the camera', (

@@ -5,13 +5,10 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/cloud_translation_client.dart';
-import 'package:lingora_ai/cloud_translation_provider.dart';
-import 'package:lingora_ai/history_store.dart';
+import 'package:translation_service/translation_service.dart';
+import 'package:local_database/local_database.dart';
 import 'package:lingora_ai/main.dart';
-import 'package:lingora_ai/network_policy.dart';
-import 'package:lingora_ai/translation_mode.dart';
-import 'package:lingora_ai/translation_style.dart';
+import 'package:app_core/app_core.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

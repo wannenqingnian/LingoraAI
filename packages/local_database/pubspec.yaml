@@ -1,0 +1,20 @@
+name: local_database
+description: Lingora AI local_database package.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.5 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  app_core:
+    path: ../app_core
+  translation_memory:
+    path: ../translation_memory
+  design_system:
+    path: ../design_system
+  path_provider: 2.1.6
+  sqflite: 2.4.6
+dev_dependencies:
+  flutter_lints: 6.0.0

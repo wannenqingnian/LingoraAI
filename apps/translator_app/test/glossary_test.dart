@@ -1,9 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/glossary.dart';
-import 'package:lingora_ai/history_store.dart';
-import 'package:lingora_ai/model_registry.dart';
+import 'package:translation_memory/translation_memory.dart';
+import 'package:local_database/local_database.dart';
+import 'package:model_registry/model_registry.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 GlossaryTerm term(

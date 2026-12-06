@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/speaker_detection.dart';
+import 'package:audio_processing/audio_processing.dart';
 
 void main() {
   test('recognizes scripts with sufficient confidence', () {

@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/translation_mode.dart';
-import 'package:lingora_ai/translation_router.dart';
+import 'package:app_core/app_core.dart';
+import 'package:translation_service/translation_service.dart';
 
 void main() {
   const router = TranslationRouter();

@@ -2,11 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/app_theme.dart';
+import 'package:design_system/design_system.dart';
 import 'package:lingora_ai/history_page.dart';
-import 'package:lingora_ai/history_store.dart';
+import 'package:local_database/local_database.dart';
 import 'package:lingora_ai/main.dart';
-import 'package:lingora_ai/ui_components.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

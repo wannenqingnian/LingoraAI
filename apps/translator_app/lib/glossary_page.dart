@@ -4,12 +4,11 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
 
-import 'glossary.dart';
-import 'history_store.dart';
-import 'language_names.dart';
+import 'package:translation_memory/translation_memory.dart';
+import 'package:local_database/local_database.dart';
+import 'package:localization/localization.dart';
 import 'language_picker.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:design_system/design_system.dart';
 
 class GlossaryPage extends StatefulWidget {
   const GlossaryPage({

@@ -341,4 +341,141 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeDestroyVad(
     }
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeRecognizeWhisper(
+    JNIEnv* env,
+    jobject,
+    jstring encoder_path,
+    jstring decoder_path,
+    jstring tokens_path,
+    jstring audio_path,
+    jstring language) {
+    const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
+    const SherpaOnnxOfflineStream* stream = nullptr;
+    const SherpaOnnxOfflineRecognizerResult* result = nullptr;
+    try {
+        const auto encoder = read_string(env, encoder_path);
+        const auto decoder = read_string(env, decoder_path);
+        const auto tokens = read_string(env, tokens_path);
+        const auto audio = read_string(env, audio_path);
+        const auto language_hint = read_string(env, language);
+        if (encoder.empty() || decoder.empty() || tokens.empty() || audio.empty()) {
+            throw std::runtime_error("Whisper encoder, decoder, tokens and audio paths are required.");
+        }
+        auto samples = read_pcm16(audio);
+
+        SherpaOnnxOfflineRecognizerConfig config{};
+        config.feat_config.sample_rate = 16000;
+        config.feat_config.feature_dim = 80;
+        config.model_config.whisper.encoder = encoder.c_str();
+        config.model_config.whisper.decoder = decoder.c_str();
+        config.model_config.whisper.language =
+            language_hint.empty() || language_hint == "auto" ? "" : language_hint.c_str();
+        config.model_config.whisper.task = "transcribe";
+        config.model_config.whisper.tail_paddings = -1;
+        config.model_config.tokens = tokens.c_str();
+        config.model_config.num_threads = 2;
+        config.model_config.provider = "cpu";
+        config.decoding_method = "greedy_search";
+
+        recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+        if (recognizer == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not load the Whisper model.");
+        }
+        stream = SherpaOnnxCreateOfflineStream(recognizer);
+        if (stream == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not create a Whisper stream.");
+        }
+        SherpaOnnxAcceptWaveformOffline(
+            stream, 16000, samples.data(), static_cast<int32_t>(samples.size()));
+        SherpaOnnxDecodeOfflineStream(recognizer, stream);
+        result = SherpaOnnxGetOfflineStreamResult(stream);
+        std::string transcript;
+        if (result != nullptr && result->text != nullptr) {
+            transcript = result->text;
+        }
+        if (result != nullptr) SherpaOnnxDestroyOfflineRecognizerResult(result);
+        SherpaOnnxDestroyOfflineStream(stream);
+        SherpaOnnxDestroyOfflineRecognizer(recognizer);
+        speech_error.clear();
+        return response(env, transcript);
+    } catch (const std::exception& error) {
+        speech_error = error.what();
+        if (result != nullptr) SherpaOnnxDestroyOfflineRecognizerResult(result);
+        if (stream != nullptr) SherpaOnnxDestroyOfflineStream(stream);
+        if (recognizer != nullptr) SherpaOnnxDestroyOfflineRecognizer(recognizer);
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeRecognizeQwen3Asr(
+    JNIEnv* env,
+    jobject,
+    jstring conv_frontend_path,
+    jstring encoder_path,
+    jstring decoder_path,
+    jstring tokenizer_dir,
+    jstring audio_path) {
+    const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
+    const SherpaOnnxOfflineStream* stream = nullptr;
+    const SherpaOnnxOfflineRecognizerResult* result = nullptr;
+    try {
+        const auto conv_frontend = read_string(env, conv_frontend_path);
+        const auto encoder = read_string(env, encoder_path);
+        const auto decoder = read_string(env, decoder_path);
+        const auto tokenizer = read_string(env, tokenizer_dir);
+        const auto audio = read_string(env, audio_path);
+        if (conv_frontend.empty() || encoder.empty() || decoder.empty() ||
+            tokenizer.empty() || audio.empty()) {
+            throw std::runtime_error("Qwen3-ASR conv_frontend, encoder, decoder, tokenizer and audio paths are required.");
+        }
+        auto samples = read_pcm16(audio);
+
+        SherpaOnnxOfflineRecognizerConfig config{};
+        config.feat_config.sample_rate = 16000;
+        config.feat_config.feature_dim = 80;
+        config.model_config.qwen3_asr.conv_frontend = conv_frontend.c_str();
+        config.model_config.qwen3_asr.encoder = encoder.c_str();
+        config.model_config.qwen3_asr.decoder = decoder.c_str();
+        config.model_config.qwen3_asr.tokenizer = tokenizer.c_str();
+        config.model_config.qwen3_asr.max_total_len = 512;
+        config.model_config.qwen3_asr.max_new_tokens = 128;
+        config.model_config.qwen3_asr.temperature = 1e-6f;
+        config.model_config.qwen3_asr.top_p = 0.8f;
+        config.model_config.qwen3_asr.seed = 42;
+        config.model_config.num_threads = 2;
+        config.model_config.provider = "cpu";
+        config.decoding_method = "greedy_search";
+
+        recognizer = SherpaOnnxCreateOfflineRecognizer(&config);
+        if (recognizer == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not load the Qwen3-ASR model.");
+        }
+        stream = SherpaOnnxCreateOfflineStream(recognizer);
+        if (stream == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not create a Qwen3-ASR stream.");
+        }
+        SherpaOnnxAcceptWaveformOffline(
+            stream, 16000, samples.data(), static_cast<int32_t>(samples.size()));
+        SherpaOnnxDecodeOfflineStream(recognizer, stream);
+        result = SherpaOnnxGetOfflineStreamResult(stream);
+        std::string transcript;
+        if (result != nullptr && result->text != nullptr) {
+            transcript = result->text;
+        }
+        if (result != nullptr) SherpaOnnxDestroyOfflineRecognizerResult(result);
+        SherpaOnnxDestroyOfflineStream(stream);
+        SherpaOnnxDestroyOfflineRecognizer(recognizer);
+        speech_error.clear();
+        return response(env, transcript);
+    } catch (const std::exception& error) {
+        speech_error = error.what();
+        if (result != nullptr) SherpaOnnxDestroyOfflineRecognizerResult(result);
+        if (stream != nullptr) SherpaOnnxDestroyOfflineStream(stream);
+        if (recognizer != nullptr) SherpaOnnxDestroyOfflineRecognizer(recognizer);
+        return nullptr;
+    }
+}
+
 #endif

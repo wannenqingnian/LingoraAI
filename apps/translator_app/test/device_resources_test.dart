@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/device_resources.dart';
+import 'package:platform_interface/platform_interface.dart';
 
 void main() {
   const powerful = DeviceProfile(

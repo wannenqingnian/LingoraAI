@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
 
-import 'language_names.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:localization/localization.dart';
+import 'package:design_system/design_system.dart';
 
 class LanguagePicker extends StatefulWidget {
   const LanguagePicker({

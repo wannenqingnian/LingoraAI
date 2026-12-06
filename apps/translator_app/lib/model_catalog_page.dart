@@ -3,13 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart' hide InputDecoration, Text, Tooltip;
 
-import 'catalog_installer.dart';
-import 'history_store.dart';
-import 'model_catalog_repository.dart';
-import 'model_download_queue.dart';
-import 'unified_model_catalog.dart';
-import 'ui_components.dart';
-import 'ui_text.dart';
+import 'package:model_manager/model_manager.dart';
+import 'package:local_database/local_database.dart';
+import 'package:model_registry/model_registry.dart';
+import 'package:design_system/design_system.dart';
+import 'package:localization/localization.dart';
 
 class ModelCatalogPage extends StatefulWidget {
   const ModelCatalogPage({super.key, required this.store, this.initialFilter});
@@ -40,6 +38,8 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
   var _editingQueue = false;
   var _wifiOnlyDownloads = false;
   var _savingWifiOnly = false;
+  var _mirrorPreference = 'auto';
+  var _customPublicKey = '';
   String? _status;
 
   bool get _busyModel => _editingQueue || _downloads.running;
@@ -91,8 +91,12 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
     try {
       final settings = await widget.store.modelUpdateSettings();
       final wifiOnlyDownloads = await widget.store.wifiOnlyDownloads();
+      final mirrorPreference = await widget.store.mirrorPreference();
+      final customPublicKey = await widget.store.customCatalogPublicKey();
       final bundled = await _repository.loadBundled();
-      final lastGood = await _repository.loadLastGood();
+      final lastGood = await _repository.loadLastGood(
+        publicKey: customPublicKey.isEmpty ? null : customPublicKey,
+      );
       final catalog = lastGood == null
           ? bundled
           : _repository.withBundledVoices(lastGood.payload, bundled);
@@ -107,6 +111,8 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
       setState(() {
         _settings = settings;
         _wifiOnlyDownloads = wifiOnlyDownloads;
+        _mirrorPreference = mirrorPreference;
+        _customPublicKey = customPublicKey;
         _queue = _downloads.running ? _downloads.entries : queue;
         _catalog = catalog;
         _catalogUpdates = catalogUpdates;
@@ -260,6 +266,7 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
     try {
       final signed = await _repository.fetchAndStage(
         Uri.parse(settings.catalogUrl),
+        publicKey: _customPublicKey.isEmpty ? null : _customPublicKey,
       );
       final bundled = await _repository.loadBundled();
       final catalog = _repository.withBundledVoices(signed.payload, bundled);
@@ -785,6 +792,63 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
                                           : 'stable',
                                     )),
                             ),
+                            ListTile(
+                              title: const Text('下载镜像源偏好'),
+                              subtitle: Text(_mirrorLabel(_mirrorPreference)),
+                              trailing: DropdownButton<String>(
+                                value: _mirrorPreference,
+                                underline: const SizedBox.shrink(),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'auto',
+                                    child: Text('自动回退'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'huggingface',
+                                    child: Text('Hugging Face'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'hfMirror',
+                                    child: Text('国内镜像'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'modelscope',
+                                    child: Text('ModelScope'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'custom',
+                                    child: Text('自定义 CDN'),
+                                  ),
+                                ],
+                                onChanged: _busyModel
+                                    ? null
+                                    : (value) async {
+                                        if (value == null) return;
+                                        await widget.store.setMirrorPreference(
+                                          value,
+                                        );
+                                        if (mounted) {
+                                          setState(
+                                            () => _mirrorPreference = value,
+                                          );
+                                        }
+                                      },
+                              ),
+                            ),
+                            ListTile(
+                              title: const Text('自定义模型目录与公钥'),
+                              subtitle: Text(
+                                settings.catalogUrl.isEmpty
+                                    ? '使用内置官方目录'
+                                    : settings.catalogUrl,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: const Icon(Icons.edit_outlined),
+                              onTap: _busyModel
+                                  ? null
+                                  : () => _configureCustomCatalog(settings),
+                            ),
                           ],
                         ),
                       ],
@@ -795,6 +859,78 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
         ),
       ),
     );
+  }
+
+  String _mirrorLabel(String value) => switch (value) {
+    'huggingface' => '优先 Hugging Face，失败自动切换镜像',
+    'hfMirror' => '优先国内 hf-mirror，失败自动回退官方源',
+    'modelscope' => '优先 ModelScope，失败自动回退',
+    'custom' => '优先自定义 CDN 镜像',
+    _ => '按可用源顺序自动回退',
+  };
+
+  Future<void> _configureCustomCatalog(ModelUpdateSettings settings) async {
+    final urlController = TextEditingController(text: settings.catalogUrl);
+    final keyController = TextEditingController(text: _customPublicKey);
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('自定义模型目录与公钥'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: urlController,
+                decoration: InputDecoration(
+                  labelText: '目录 HTTPS 地址（留空恢复内置）',
+                  hintText: 'https://example.com/signed_model_catalog.json',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: keyController,
+                decoration: InputDecoration(
+                  labelText: '自定义 Ed25519 公钥（可选，Base64）',
+                  hintText: '留空使用内置官方信任公钥',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      );
+      if (saved != true || !mounted) return;
+      final nextUrl = urlController.text.trim();
+      final nextKey = keyController.text.trim();
+      await widget.store.setCustomCatalogPublicKey(nextKey);
+      await _saveSettings((
+        automaticChecks: settings.automaticChecks,
+        includeExperimental: settings.includeExperimental,
+        catalogUrl: nextUrl,
+        channel: settings.channel,
+      ));
+      if (mounted) {
+        setState(() {
+          _customPublicKey = nextKey;
+          _status = '自定义模型目录配置已保存。';
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _status = '配置无效 · $error');
+    } finally {
+      urlController.dispose();
+      keyController.dispose();
+    }
   }
 
   Widget _downloadQueue(ModelCatalogPayload catalog) {

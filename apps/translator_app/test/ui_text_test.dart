@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart' hide InputDecoration, Text;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lingora_ai/l10n/app_localizations.dart';
-import 'package:lingora_ai/l10n/ui_translations.dart';
-import 'package:lingora_ai/language_names.dart';
-import 'package:lingora_ai/ui_text.dart';
+import 'package:localization/localization.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
