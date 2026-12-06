@@ -2,6 +2,13 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-06 翻译风格专业领域预设与高级偏好重构（v0.1.15）
+
+- **五大类 28 项专业领域预设与关键词检索**：重构 [translation_style_page.dart](apps/translator_app/lib/translation_style_page.dart)，新增「工程与制造」「医学与生命科学」「信息技术与互联网」「商科、法律与金融」「科研、教育与人文」五大类共 28 项行业预设及中英文关键词匹配（支持「通用（不限领域）」或按搜索词一键「使用自定义领域」），实现与任意翻译风格自由组合。
+- **高级个性化偏好折叠区与默认恢复**：AppBar 新增「恢复默认」按钮；将语气、地区用语、敬语、受众、表达习惯、禁用词汇与固定译法收拢至可折叠 `ExpansionTile`「更多个性化偏好（可选）」卡片，并在底部保留固定高度「保存偏好」按钮。
+- **测试扩展**：更新 [translation_style_page_test.dart](apps/translator_app/test/translation_style_page_test.dart)，新增「恢复默认」与 `PLC` 关键词检索组合保存测试（该文件增至 4/4 通过）。
+- **版本号与发布校验**：`pubspec.yaml` 与 HarmonyOS 清单递增至 `0.1.15+16`；`dart analyze packages` 0 问题，`flutter analyze --no-pub --no-fatal-infos` 0 错误 0 警告（保留 2 条既有 info）；全量 35 份 Flutter 测试文件共 148 项用例全部通过（逐文件顺序运行 34/35 通过，[ocr_region_editor_test.dart](apps/translator_app/test/ocr_region_editor_test.dart) 启动中断后单独重跑 1/1 通过）；x86_64（`71,461,472` 字节，`versionCode` 4016）与 ARM64（`68,030,598` 字节，`versionCode` 2016）拆分 Release APK 均通过 v2 签名、`zipalign -c -p 4` 对齐与 0 模型权重校验。翻译风格新交互、真机专业领域译文效果及 iOS / HarmonyOS 端仍待对应真实设备实际验收。
+
 ## 2026-12-06 术语语种自动预填与术语/语音界面优化（v0.1.14）
 
 - **主页跳转术语库自动识别源语种**：在 [main.dart](apps/translator_app/lib/main.dart) 从主翻译页打开术语库时，若当前源语种为 `auto` 且输入区存在文本，先调用 `_languageDetector.detect` 识别并映射受支持语种后再传给 `GlossaryRouteArgs`，避免新添术语直接落回默认未识别语种。
