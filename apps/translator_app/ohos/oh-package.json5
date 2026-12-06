@@ -1,7 +1,7 @@
 {
   "modelVersion": "5.0.8",
   "name": "lingora_ai",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Lingora AI HarmonyOS NEXT host",
   "main": "",
   "author": "Lingora",

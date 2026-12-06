@@ -86,6 +86,11 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
   StreamSubscription<String>? _translationSubscription;
   final _recognizer = const AndroidSpeechRecognizer();
   final _streamingRecognizer = const AndroidStreamingSpeechRecognizer();
+  final _audioEnhancement = const AudioEnhancementService();
+  var _audioConfig = const AudioPreprocessingConfig();
+  var _audioRoute = const AudioRouteState.fallback();
+  File? _gtcrnModelFile;
+  File? _punctuationModelFile;
   StreamSubscription<StreamingSpeechEvent>? _streamingSubscription;
   final _streamingQueue = Queue<String>();
   String _streamingPartial = '';
@@ -133,6 +138,39 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
   Future<void> _load() async {
     try {
       final resources = await SpeechResources.load();
+      final route = await _audioEnhancement.audioRouteStatus();
+      File? gtcrnFile;
+      File? punctFile;
+      try {
+        final catalog = await ModelCatalogRepository().loadBundled();
+        const installer = CatalogArtifactInstaller();
+        for (final artifact in catalog.models) {
+          if (artifact.id == 'gtcrn-speech-denoiser-v1' &&
+              await installer.isInstalled(artifact)) {
+            gtcrnFile = await installer.resourceFile(artifact);
+          } else if (artifact.id == 'ct-transformer-punct-zh-en-int8' &&
+              await installer.isInstalled(artifact)) {
+            final dir = await installer.resourceDirectory(artifact);
+            if (await dir.exists()) {
+              await for (final entity in dir.list(recursive: true)) {
+                if (entity is File && entity.path.endsWith('.onnx')) {
+                  punctFile = entity;
+                  break;
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // Optional preprocessing models.
+      }
+      if (mounted) {
+        setState(() {
+          _audioRoute = route;
+          _gtcrnModelFile = gtcrnFile;
+          _punctuationModelFile = punctFile;
+        });
+      }
       final asr = resources.byType(SpeechResourceType.asr);
       final vad = resources.byType(SpeechResourceType.vad);
       final streaming = resources.byType(
@@ -388,11 +426,22 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
       if (asr == null) throw StateError('ASR 资源清单不可用。');
       final model = await SpeechResources.senseVoiceModel(asr);
       final tokens = await SpeechResources.senseVoiceTokens(asr);
+      var recognizePath = audio.path;
+      final gtcrnModel = _gtcrnModelFile;
+      if (_audioConfig.gtcrnDenoiseEnabled && gtcrnModel != null) {
+        if (mounted) setState(() => _status = '正在执行 GTCRN 语音降噪…');
+        final denoised = await _audioEnhancement.denoisePcmWithGtcrn(
+          modelFile: gtcrnModel,
+          inputPcm: File(audio.path),
+          outputPcm: File('${audio.path}.denoised.pcm'),
+        );
+        if (denoised != null) recognizePath = denoised.path;
+      }
       if (mounted) setState(() => _status = '正在识别语音…');
       final transcript = await _recognizer.recognize(
         modelPath: model.path,
         tokensPath: tokens.path,
-        audioPath: audio.path,
+        audioPath: recognizePath,
         language: widget.source == 'auto' ? 'auto' : widget.source,
       );
       if (RegExp(r'^[\s.,!?;:，。！？；：、…—–-]+$').hasMatch(transcript.text)) {
@@ -408,16 +457,24 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
         }
         throw StateError('未识别到有效语音，请靠近麦克风重试。');
       }
+      var finalText = transcript.text;
+      if (_audioConfig.punctuationEnabled && _punctuationModelFile != null) {
+        if (mounted) setState(() => _status = '正在恢复标点…');
+        finalText = await _audioEnhancement.restorePunctuation(
+          text: finalText,
+          modelFile: _punctuationModelFile,
+        );
+      }
       if (!mounted) return;
       final captionIndex = _mode == _SpeechMode.simultaneous
-          ? _session.begin(transcript.text)
+          ? _session.begin(finalText)
           : null;
-      _transcriptController.text = transcript.text;
+      _transcriptController.text = finalText;
       setState(() {
-        _transcript = transcript.text;
+        _transcript = finalText;
         _status = null;
       });
-      await _translate(transcript.text, captionIndex: captionIndex);
+      await _translate(finalText, captionIndex: captionIndex);
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -854,6 +911,87 @@ class _SpeechPageState extends State<SpeechPage> with WidgetsBindingObserver {
                       : (selection) => setState(() => _mode = selection.first),
                 ),
                 const SizedBox(height: 8),
+                if (Platform.isAndroid) ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      FilterChip(
+                        label: const Text('AEC 回声消除'),
+                        selected: _audioConfig.aecEnabled,
+                        onSelected: _recording
+                            ? null
+                            : (value) async {
+                                final updated = _audioConfig.copyWith(
+                                  aecEnabled: value,
+                                );
+                                final route = await _audioEnhancement.configure(
+                                  aecEnabled: updated.aecEnabled,
+                                  preferBluetooth:
+                                      updated.preferBluetoothHeadset,
+                                );
+                                if (mounted) {
+                                  setState(() {
+                                    _audioConfig = updated;
+                                    _audioRoute = route;
+                                  });
+                                }
+                              },
+                      ),
+                      FilterChip(
+                        label: Text(
+                          _audioRoute.bluetoothConnected
+                              ? '蓝牙：${_audioRoute.bluetoothDeviceName.isNotEmpty ? _audioRoute.bluetoothDeviceName : '已连接'}'
+                              : '蓝牙耳机优先',
+                        ),
+                        selected: _audioConfig.preferBluetoothHeadset,
+                        onSelected: _recording
+                            ? null
+                            : (value) async {
+                                final updated = _audioConfig.copyWith(
+                                  preferBluetoothHeadset: value,
+                                );
+                                final route = await _audioEnhancement.configure(
+                                  aecEnabled: updated.aecEnabled,
+                                  preferBluetooth:
+                                      updated.preferBluetoothHeadset,
+                                );
+                                if (mounted) {
+                                  setState(() {
+                                    _audioConfig = updated;
+                                    _audioRoute = route;
+                                  });
+                                }
+                              },
+                      ),
+                      if (_gtcrnModelFile != null)
+                        FilterChip(
+                          label: const Text('GTCRN 降噪'),
+                          selected: _audioConfig.gtcrnDenoiseEnabled,
+                          onSelected: _recording
+                              ? null
+                              : (value) => setState(
+                                    () => _audioConfig = _audioConfig.copyWith(
+                                      gtcrnDenoiseEnabled: value,
+                                    ),
+                                  ),
+                        ),
+                      if (_punctuationModelFile != null)
+                        FilterChip(
+                          label: const Text('标点恢复'),
+                          selected: _audioConfig.punctuationEnabled,
+                          onSelected: _recording
+                              ? null
+                              : (value) => setState(
+                                    () => _audioConfig = _audioConfig.copyWith(
+                                      punctuationEnabled: value,
+                                    ),
+                                  ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Text(
                   streaming
                       ? 'Zipformer 在讲话时实时更新原文，句末开始翻译。'

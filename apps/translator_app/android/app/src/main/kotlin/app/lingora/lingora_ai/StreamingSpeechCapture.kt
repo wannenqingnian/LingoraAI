@@ -15,6 +15,7 @@ import java.util.concurrent.Executors
 internal class StreamingSpeechCapture(
     private val context: Context,
     private val segmentedRecordingActive: () -> Boolean,
+    private val audioRouteController: AudioRouteController? = null,
 ) : EventChannel.StreamHandler {
     private external fun nativeCreate(
         encoder: String,
@@ -101,7 +102,8 @@ internal class StreamingSpeechCapture(
             )
             check(minimum > 0) { "设备不支持 16 kHz 单声道录音。" }
             val microphone = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                audioRouteController?.preferredAudioSource()
+                    ?: MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -109,6 +111,8 @@ internal class StreamingSpeechCapture(
             )
             input = microphone
             check(microphone.state == AudioRecord.STATE_INITIALIZED) { "无法初始化麦克风。" }
+            audioRouteController?.activateRoute()
+            audioRouteController?.attachEffects(microphone.audioSessionId)
             if (current.stopping) return
             microphone.startRecording()
             publish(current, mapOf("type" to "started"))
@@ -132,6 +136,8 @@ internal class StreamingSpeechCapture(
                     it.release()
                 }
             }
+            audioRouteController?.releaseEffects()
+            audioRouteController?.deactivateRoute()
             if (handle != 0L) nativeDestroy(handle)
             main.post {
                 if (session !== current) return@post

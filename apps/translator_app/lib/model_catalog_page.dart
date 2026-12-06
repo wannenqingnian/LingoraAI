@@ -10,10 +10,16 @@ import 'package:design_system/design_system.dart';
 import 'package:localization/localization.dart';
 
 class ModelCatalogPage extends StatefulWidget {
-  const ModelCatalogPage({super.key, required this.store, this.initialFilter});
+  const ModelCatalogPage({
+    super.key,
+    required this.store,
+    this.initialFilter,
+    this.platformOverride,
+  });
 
   final HistoryStore store;
   final ModelKind? initialFilter;
+  final String? platformOverride;
 
   @override
   State<ModelCatalogPage> createState() => _ModelCatalogPageState();
@@ -46,11 +52,13 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
   int get _received => _downloads.progress?.received ?? 0;
   double get _speed => _downloads.progress?.bytesPerSecond ?? 0;
 
-  String get _platform => Platform.isAndroid
-      ? 'android'
-      : Platform.isIOS
-      ? 'ios'
-      : 'ohos';
+  String get _platform =>
+      widget.platformOverride ??
+      (Platform.isAndroid
+          ? 'android'
+          : Platform.isIOS
+          ? 'ios'
+          : 'ohos');
 
   bool _canDownload(ModelArtifact artifact) =>
       artifact.supportsPlatform(_platform) &&
@@ -295,7 +303,11 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
     }
   }
 
-  Future<void> _download(List<String> modelIds, {String? reinstallId}) async {
+  Future<void> _download(
+    List<String> modelIds, {
+    String? reinstallId,
+    bool allowCandidate = false,
+  }) async {
     final catalog = _catalog;
     if (catalog == null || _busyModel || _checking) return;
     var startQueue = false;
@@ -311,8 +323,9 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
           (candidate) => candidate.id == id,
         );
         if (model.runtime == 'platform') continue;
-        if (model.verification != ModelVerification.verified) {
-          throw FormatException('${model.name} 仍是待验证候选，不能自动安装。');
+        if (model.verification != ModelVerification.verified &&
+            !allowCandidate) {
+          throw FormatException('${model.name} 仍是待验证候选，不能自动加入推荐组合。');
         }
         if (!_canDownload(model)) {
           throw FormatException('${model.name} 与当前平台或目录频道不兼容。');
@@ -331,14 +344,22 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
         0,
         (sum, model) => sum + model.sizeBytes,
       );
+      final hasExperimentalOrCandidate = required.any(
+        (model) =>
+            model.stage == ModelStage.experimental ||
+            model.verification == ModelVerification.candidate,
+      );
       final choice = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('下载离线 AI 资源？'),
+          title: Text(
+            hasExperimentalOrCandidate ? '下载实验离线 AI 资源？' : '下载离线 AI 资源？',
+          ),
           content: Text(
             '将安装 ${required.length} 个资源，共约 ${_amount(total)}。'
             '下载前会检查网络、存储空间、大小和 SHA-256。'
-            '资源来自签名目录中的 HTTPS 地址。',
+            '资源来自签名目录中的 HTTPS 地址。'
+            '${hasExperimentalOrCandidate ? '\n\n注意：包含实验/待验证候选模型，适合尝鲜与评估，仍会执行完整 SHA-256 完整性校验。' : ''}',
           ),
           actions: [
             TextButton(
@@ -738,7 +759,7 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
                           '待验证候选资源',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        const Text('候选资源不会进入正式推荐安装列表。'),
+                        const Text('实验/候选资源支持按需下载并校验 SHA-256，不会进入默认推荐组合。'),
                         for (final artifact in candidates)
                           _artifactCard(
                             artifact,
@@ -1116,23 +1137,24 @@ class _ModelCatalogPageState extends State<ModelCatalogPage> {
               children: [
                 FilledButton.icon(
                   onPressed:
-                      candidate ||
-                          !compatible ||
+                      !compatible ||
                           _busyModel ||
                           _checking ||
                           artifact.runtime == 'platform'
                       ? null
-                      : () => _download([
-                          artifact.id,
-                        ], reinstallId: installed ? artifact.id : null),
+                      : () => _download(
+                          [artifact.id],
+                          reinstallId: installed ? artifact.id : null,
+                          allowCandidate: candidate,
+                        ),
                   icon: Icon(
                     installed ? Icons.refresh : Icons.download_outlined,
                   ),
                   label: Text(
-                    candidate
-                        ? '等待验证'
-                        : installed
+                    installed
                         ? '重新下载安装'
+                        : candidate
+                        ? '下载实验模型'
                         : '下载并安装',
                   ),
                 ),

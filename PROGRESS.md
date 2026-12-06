@@ -2,6 +2,13 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-06 实验模型开放下载、OpenCV 背景修复与排版、GTCRN 降噪/标点恢复及 AEC/蓝牙路由（v0.1.10）
+
+- **实验/候选模型开放下载与归档安装**：`ModelCatalogPage` 解除 `ModelVerification.candidate` 按钮禁用，开启「显示实验版资源」后支持直接下载并弹出实验模型确认提示（仍强制执行 HTTPS、字节大小与 SHA-256 校验，默认推荐组合保持隔离）；升级 `CatalogArtifactInstaller` 支持非默认翻译模型（如 `Hy-MT3 1.8B Q8_0`）及通用 `.tar.bz2`/`.tar.gz`/`.zip` 归档模型（`Qwen3-ASR`、`Kokoro`、`Matcha`、`CT-Transformer` 等）的原子解压、`.installed.sha256` 校验与备份回滚。
+- **OpenCV 4.10.0 原生图像后端与高质量背景修复（§8.3–8.4）**：在 `apps/translator_app/android/app/build.gradle.kts` 集成官方 Apache-2.0 `org.opencv:opencv:4.10.0`（`libopencv_java4.so`），新增 `OpenCvImageProcessor.kt` 与 `OpenCvImageService`（`app.lingora/image_proc`），实现 OCR 多边形区域膨胀 + OpenCV Telea Inpainting 背景修复、Lab 色彩空间 CLAHE 光照校正及 4 点透视矫正；新增 `OcrLayoutEngine` 并接入 `OcrPage`，实现静态拍照译文直接渲染于 Inpainting 修复背景之上（自适应亮暗文字对比度）、倾斜/透视变换排版、竖排文字检测与竖列渲染、多列文档阅读顺序恢复，以及光照校正与背景修复一键切换。
+- **GTCRN 离线降噪、CT-Transformer 标点恢复、硬件 AEC 与蓝牙耳机路由（§9.3）**：复用内置 `sherpa-onnx 2.0.3` C API，在 `native/ai_core/speech_jni.cpp` 新增 `nativeDenoiseGtcrn` 与 `nativeRestorePunctuation` JNI；在 `assets/model_catalog.json` 接入官方核验 SHA-256 的 `gtcrn-speech-denoiser-v1`（`gtcrn_simple.onnx`，535,638 B）与 `ct-transformer-punct-zh-en-int8`（64,717,756 B）；新增 `AudioRouteController.kt` 接入 Android 硬件/WebRTC `AcousticEchoCanceler`、`NoiseSuppressor`、`AutomaticGainControl` 与蓝牙 SCO/BLE 耳机通信路由及实时设备插拔监听，同步接入 `MainActivity.kt`、`StreamingSpeechCapture.kt` 与 `SpeechPage` 交互控制。
+- **校验结果**：`pubspec.yaml`、Android 与 HarmonyOS 清单递增至 `0.1.10+11`；`dart analyze packages` 0 问题；`flutter analyze --no-pub --no-fatal-infos` 0 错误 0 警告（保留 2 条既有 info）；全量 35 个 Flutter 测试文件共 145 条用例全部通过（批跑中 `model_downloader_test.dart` 与 `model_registry_test.dart` 受 Windows 并发影响未完成，单独重跑分别 8/8 与 2/2 通过；`experimental_model_download_test.dart` 在 `setUp` 清理临时目录后 1/1 通过）；`0.1.10+11` 的 x86_64（`148,223,225` 字节，`versionCode` 4011）与 ARM64（`112,798,979` 字节，`versionCode` 2011）拆分 Release APK 通过 v2 签名、`zipalign` 4 字节对齐与 0 模型权重校验（仅含 `AssetManifest.bin` 与 `DebugProbesKt.bin`）。真机 OpenCV Inpainting 视觉效果、GTCRN/CT-Transformer 实网模型下载推理、真实蓝牙耳机音频路由、iOS 与 HarmonyOS 仍待实机/对应平台验收。
+
 ## 2026-12-06 Monorepo 15 子包重构、跨段上下文、离线语种检测、多模型适配与多镜像仓库（v0.1.9）
 
 - **15 子包 Monorepo + Riverpod + GoRouter**：根目录启用 Dart Pub Workspace（`pubspec.yaml`），严格按 §22 拆分为 15 个无循环依赖的 `packages/*` 子包（`app_core`、`platform_interface`、`translation_memory`、`audio_processing`、`localization`、`model_registry`、`design_system`、`image_processing`、`inference_scheduler`、`asr_service`、`local_database`、`tts_service`、`translation_service`、`model_manager`、`ocr_service`）；接入 `flutter_riverpod`（`lib/app_providers.dart`）与 `go_router`（`lib/app_router.dart`）。

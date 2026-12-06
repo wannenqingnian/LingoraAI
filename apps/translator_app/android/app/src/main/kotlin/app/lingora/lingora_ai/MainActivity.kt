@@ -72,6 +72,17 @@ class MainActivity : FlutterActivity() {
 
     private external fun nativeDestroyVad(handle: Long)
 
+    private external fun nativeDenoiseGtcrn(
+        modelPath: String,
+        inputPcmPath: String,
+        outputPcmPath: String,
+    ): Boolean
+
+    private external fun nativeRestorePunctuation(
+        modelPath: String,
+        text: String,
+    ): String?
+
     private external fun nativeRecognizePpOcr(
         detectorPath: String,
         recognizerPath: String,
@@ -117,6 +128,7 @@ class MainActivity : FlutterActivity() {
     private val recorderExecutor = Executors.newSingleThreadExecutor()
     private var liveCamera: LiveCamera? = null
     private var streamingSpeech: StreamingSpeechCapture? = null
+    private lateinit var audioRouteController: AudioRouteController
     private var recording = false
     private var recordingPath: String? = null
     private var recordingStartedAt = 0L
@@ -228,9 +240,12 @@ class MainActivity : FlutterActivity() {
             }
         }
         initializeSystemTts()
-        val speechCapture = StreamingSpeechCapture(this) {
-            recording || recordingPath != null
-        }
+        audioRouteController = AudioRouteController(this)
+        val speechCapture = StreamingSpeechCapture(
+            this,
+            { recording || recordingPath != null },
+            audioRouteController,
+        )
         streamingSpeech = speechCapture
         EventChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -280,6 +295,57 @@ class MainActivity : FlutterActivity() {
                     result,
                 )
                 "stopSpeaking" -> stopSpeaking(result)
+                "denoiseAudio" -> {
+                    val modelPath = call.argument<String>("modelPath")
+                    val inputPcmPath = call.argument<String>("inputPcmPath")
+                    val outputPcmPath = call.argument<String>("outputPcmPath")
+                    if (modelPath.isNullOrBlank() || inputPcmPath.isNullOrBlank() || outputPcmPath.isNullOrBlank()) {
+                        result.error("denoise", "缺少 GTCRN 降噪参数。", null)
+                        return@setMethodCallHandler
+                    }
+                    recorderExecutor.execute {
+                        val ok = nativeDenoiseGtcrn(modelPath, inputPcmPath, outputPcmPath)
+                        runOnUiThread {
+                            if (ok) {
+                                result.success(true)
+                            } else {
+                                result.error(
+                                    "denoise",
+                                    nativeSpeechError().ifBlank { "GTCRN 音频降噪失败。" },
+                                    null,
+                                )
+                            }
+                        }
+                    }
+                }
+                "restorePunctuation" -> {
+                    val modelPath = call.argument<String>("modelPath")
+                    val text = call.argument<String>("text") ?: ""
+                    if (modelPath.isNullOrBlank()) {
+                        result.error("punctuation", "缺少标点恢复模型路径。", null)
+                        return@setMethodCallHandler
+                    }
+                    recorderExecutor.execute {
+                        val restored = nativeRestorePunctuation(modelPath, text)
+                        runOnUiThread {
+                            if (restored != null) {
+                                result.success(restored)
+                            } else {
+                                result.error(
+                                    "punctuation",
+                                    nativeSpeechError().ifBlank { "离线标点恢复失败。" },
+                                    null,
+                                )
+                            }
+                        }
+                    }
+                }
+                "audioRouteStatus" -> result.success(audioRouteController.routeStatus())
+                "configureAudioPreprocessing" -> {
+                    val aec = call.argument<Boolean>("aecEnabled") ?: true
+                    val bluetooth = call.argument<Boolean>("preferBluetooth") ?: true
+                    result.success(audioRouteController.configure(aec, bluetooth))
+                }
                 else -> result.notImplemented()
             }
         }
@@ -326,6 +392,108 @@ class MainActivity : FlutterActivity() {
                     call.argument<String>("imagePath"),
                     result,
                 )
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "app.lingora/image_proc",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "openCvAvailable" -> result.success(OpenCvImageProcessor.ensureInitialized())
+                "inpaintRegions" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val outputPath = call.argument<String>("outputPath")
+                    val rawPolygons = call.argument<List<List<List<Number>>>>("polygons")
+                    val radius = call.argument<Number>("radius")?.toDouble() ?: 5.0
+                    val dilatePx = call.argument<Number>("dilatePx")?.toInt() ?: 8
+                    if (imagePath.isNullOrBlank() || outputPath.isNullOrBlank() || rawPolygons == null) {
+                        result.error("INVALID_ARGS", "Missing inpainting arguments.", null)
+                        return@setMethodCallHandler
+                    }
+                    val polygons = rawPolygons.map { poly ->
+                        poly.mapNotNull { pt ->
+                            if (pt.size >= 2) pt[0].toDouble() to pt[1].toDouble() else null
+                        }
+                    }
+                    Thread {
+                        try {
+                            val written = OpenCvImageProcessor.inpaintTextRegions(
+                                imagePath = imagePath,
+                                polygons = polygons,
+                                outputPath = outputPath,
+                                radius = radius,
+                                dilatePx = dilatePx,
+                            )
+                            runOnUiThread { result.success(written) }
+                        } catch (error: Throwable) {
+                            runOnUiThread {
+                                result.error(
+                                    "OPENCV_INPAINT_FAILED",
+                                    error.message ?: "OpenCV inpainting failed.",
+                                    null,
+                                )
+                            }
+                        }
+                    }.start()
+                }
+                "correctIllumination" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val outputPath = call.argument<String>("outputPath")
+                    val clipLimit = call.argument<Number>("clipLimit")?.toDouble() ?: 2.4
+                    if (imagePath.isNullOrBlank() || outputPath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing illumination arguments.", null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        try {
+                            val written = OpenCvImageProcessor.correctIllumination(
+                                imagePath = imagePath,
+                                outputPath = outputPath,
+                                clipLimit = clipLimit,
+                            )
+                            runOnUiThread { result.success(written) }
+                        } catch (error: Throwable) {
+                            runOnUiThread {
+                                result.error(
+                                    "OPENCV_ILLUMINATION_FAILED",
+                                    error.message ?: "OpenCV illumination correction failed.",
+                                    null,
+                                )
+                            }
+                        }
+                    }.start()
+                }
+                "deskewPerspective" -> {
+                    val imagePath = call.argument<String>("imagePath")
+                    val outputPath = call.argument<String>("outputPath")
+                    val rawQuad = call.argument<List<List<Number>>>("quad")
+                    if (imagePath.isNullOrBlank() || outputPath.isNullOrBlank() || rawQuad == null) {
+                        result.error("INVALID_ARGS", "Missing deskew arguments.", null)
+                        return@setMethodCallHandler
+                    }
+                    val quad = rawQuad.mapNotNull { pt ->
+                        if (pt.size >= 2) pt[0].toDouble() to pt[1].toDouble() else null
+                    }
+                    Thread {
+                        try {
+                            val written = OpenCvImageProcessor.deskewPerspective(
+                                imagePath = imagePath,
+                                quad = quad,
+                                outputPath = outputPath,
+                            )
+                            runOnUiThread { result.success(written) }
+                        } catch (error: Throwable) {
+                            runOnUiThread {
+                                result.error(
+                                    "OPENCV_DESKEW_FAILED",
+                                    error.message ?: "OpenCV perspective deskew failed.",
+                                    null,
+                                )
+                            }
+                        }
+                    }.start()
+                }
                 else -> result.notImplemented()
             }
         }
@@ -811,7 +979,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         val input = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            audioRouteController.preferredAudioSource(),
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
@@ -822,6 +990,8 @@ class MainActivity : FlutterActivity() {
             result.error("recording", "无法初始化麦克风。", null)
             return
         }
+        audioRouteController.activateRoute()
+        audioRouteController.attachEffects(input.audioSessionId)
         val directory = File(cacheDir, "speech-recordings").apply { mkdirs() }
         val output = File(directory, "${UUID.randomUUID()}.pcm")
         if (!vadModelPath.isNullOrBlank()) {
@@ -921,6 +1091,8 @@ class MainActivity : FlutterActivity() {
                 } catch (_: Exception) {
                 }
                 input.release()
+                audioRouteController.releaseEffects()
+                audioRouteController.deactivateRoute()
                 if (vadHandle != 0L) {
                     nativeDestroyVad(vadHandle)
                     vadHandle = 0L
@@ -1487,6 +1659,9 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         liveCamera?.dispose()
         streamingSpeech?.close()
+        if (::audioRouteController.isInitialized) {
+            audioRouteController.close()
+        }
         releaseDownloadService()
         recording = false
         recorderExecutor.shutdownNow()

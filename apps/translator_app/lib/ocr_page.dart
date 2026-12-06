@@ -67,14 +67,19 @@ class _BatchImage {
 class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
   final _ocr = const AndroidOcrService();
   final _media = const MobileMediaService();
+  final _openCv = const OpenCvImageService();
   final _captureKey = GlobalKey();
   final _zoom = TransformationController();
   OcrModelPack? _pack;
   VisualOcrModel? _visualModel;
   bool _visualInstalled = false;
+  bool _openCvAvailable = false;
+  bool _useInpainting = true;
+  bool _illuminationCorrection = false;
   var _recognitionMode = OcrRecognitionMode.fast;
   OcrResult? _result;
   File? _image;
+  File? _inpaintedImage;
   List<String> _translations = const [];
   final _regionOverrides = <int, Rect>{};
   final _batch = <_BatchImage>[];
@@ -131,6 +136,10 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
       if (mounted) setState(() => _status = '无法读取 OCR 模型清单 · $error');
     }
     if (!Platform.isAndroid || !mounted) return;
+    final openCvReady = await _openCv.isAvailable();
+    if (mounted) {
+      setState(() => _openCvAvailable = openCvReady);
+    }
     try {
       final model = await VisualOcrModel.load();
       final installed = await model.isInstalled();
@@ -424,7 +433,19 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
         if (!await pack.isInstalled()) {
           throw StateError('请先在模型管理中安装 OCR 资源。');
         }
-        result = await _recognizeAndroid(pack, input);
+        var ocrInput = input;
+        if (_illuminationCorrection && _openCvAvailable) {
+          if (mounted) setState(() => _status = '正在执行 OpenCV 光照校正…');
+          staging ??= await (await getTemporaryDirectory()).createTemp(
+            'ocr-opencv-',
+          );
+          final corrected = await _openCv.correctIllumination(
+            image: input,
+            output: File('${staging.path}/clahe.png'),
+          );
+          if (corrected != null) ocrInput = corrected;
+        }
+        result = await _recognizeAndroid(pack, ocrInput);
         final visualModel = _visualModel;
         if (mounted &&
             _visualInstalled &&
@@ -465,8 +486,50 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
       if (result.lines.isEmpty) {
         throw StateError('图片中没有识别到文字。');
       }
+      final layoutItems = [
+        for (var i = 0; i < result.lines.length; i++)
+          OcrLayoutItem(
+            index: i,
+            text: result.lines[i].text,
+            points: [
+              for (final pt in result.lines[i].points) Offset(pt.x, pt.y),
+            ],
+            angleDegrees: result.lines[i].angleDegrees,
+            textDirection: result.lines[i].textDirection,
+          ),
+      ];
+      final orderedIndices = OcrLayoutEngine.orderMultiColumn(
+        layoutItems,
+        imageWidth: result.width.toDouble(),
+      );
+      result = OcrResult(
+        width: result.width,
+        height: result.height,
+        lines: [for (final idx in orderedIndices) result.lines[idx]],
+        modelFamily: result.modelFamily,
+        modelVersion: result.modelVersion,
+        engine: result.engine,
+      );
+      File? inpainted;
+      if (Platform.isAndroid && _useInpainting && _openCvAvailable) {
+        if (mounted) setState(() => _status = '正在使用 OpenCV 修复背景…');
+        final tempDir = await getTemporaryDirectory();
+        final outFile = File(
+          '${tempDir.path}/lingora_inpaint_${DateTime.now().microsecondsSinceEpoch}.png',
+        );
+        inpainted = await _openCv.inpaintRegions(
+          image: _image ?? input,
+          polygons: [
+            for (final line in result.lines)
+              [for (final pt in line.points) (x: pt.x, y: pt.y)],
+          ],
+          output: outFile,
+        );
+      }
+      if (!mounted) return false;
       setState(() {
         _result = result;
+        _inpaintedImage = inpainted;
         _translations = List.filled(result.lines.length, '');
         _status = '识别到 ${result.lines.length} 行文字，正在翻译…';
       });
@@ -1156,6 +1219,32 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
                     onSelectionChanged: (mode) =>
                         setState(() => _imageViewMode = mode.single),
                   ),
+                  if (Platform.isAndroid && _openCvAvailable) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilterChip(
+                          label: const Text('OpenCV 背景修复'),
+                          selected: _useInpainting,
+                          onSelected: _working
+                              ? null
+                              : (value) =>
+                                    setState(() => _useInpainting = value),
+                        ),
+                        FilterChip(
+                          label: const Text('光照校正 (CLAHE)'),
+                          selected: _illuminationCorrection,
+                          onSelected: _working
+                              ? null
+                              : (value) => setState(
+                                    () => _illuminationCorrection = value,
+                                  ),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (_imageViewMode == _ImageViewMode.comparison)
                     Directionality(
                       textDirection: TextDirection.ltr,
@@ -1188,25 +1277,37 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
                         _ImageViewMode.comparison => _comparisonFraction,
                       },
                       child: LayoutBuilder(
-                        builder: (context, constraints) => Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Image.file(_image!, fit: BoxFit.fill),
-                            for (
-                              var index = 0;
-                              index < _translations.length;
-                              index++
-                            )
-                              if (_translations[index].trim().isNotEmpty)
-                                _originalMask(index, constraints.biggest),
-                            for (
-                              var index = 0;
-                              index < _result!.lines.length;
-                              index++
-                            )
-                              _overlayItem(index, constraints.biggest),
-                          ],
-                        ),
+                        builder: (context, constraints) {
+                          final usingInpainted =
+                              _useInpainting && _inpaintedImage != null;
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.file(
+                                usingInpainted ? _inpaintedImage! : _image!,
+                                fit: BoxFit.fill,
+                              ),
+                              if (!usingInpainted)
+                                for (
+                                  var index = 0;
+                                  index < _translations.length;
+                                  index++
+                                )
+                                  if (_translations[index].trim().isNotEmpty)
+                                    _originalMask(index, constraints.biggest),
+                              for (
+                                var index = 0;
+                                index < _result!.lines.length;
+                                index++
+                              )
+                                _overlayItem(
+                                  index,
+                                  constraints.biggest,
+                                  usingInpainted: usingInpainted,
+                                ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -1296,15 +1397,46 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
     child: ColoredBox(color: _color(_result!.lines[index].background)),
   );
 
-  Widget _overlayItem(int index, Size canvas) {
+  Widget _overlayItem(
+    int index,
+    Size canvas, {
+    bool usingInpainted = false,
+  }) {
     final line = _result!.lines[index];
     final translated = _translations[index].trim();
     final override = _regionOverrides[index];
     final rect = override == null
         ? _maskBounds(index, canvas)
         : _toCanvas(override, canvas);
+    final layoutItem = OcrLayoutItem(
+      index: index,
+      text: line.text,
+      points: [for (final pt in line.points) Offset(pt.x, pt.y)],
+      angleDegrees: line.angleDegrees,
+      textDirection: line.textDirection,
+    );
+    final vertical = OcrLayoutEngine.isVertical(layoutItem);
+    final scaleX = canvas.width / math.max(1, _result!.width);
+    final scaleY = canvas.height / math.max(1, _result!.height);
+    final canvasPoints = [
+      for (final pt in line.points) Offset(pt.x * scaleX, pt.y * scaleY),
+    ];
+    final transform = vertical
+        ? Matrix4.identity()
+        : OcrLayoutEngine.computeQuadMatrix(
+            canvasPoints,
+            fallbackAngleDegrees: line.angleDegrees,
+          );
     final height = rect.height;
-    final fontSize = (height * 0.62).clamp(13.0, 32.0);
+    final fontSize = vertical
+        ? (rect.width * 0.72).clamp(12.0, 26.0)
+        : (height * 0.62).clamp(13.0, 32.0);
+    final adaptive = OcrLayoutEngine.adaptiveTextStyle(
+      _color(line.background),
+    );
+    final displayText = vertical
+        ? translated.runes.map(String.fromCharCode).join('\n')
+        : translated;
     return Positioned.fromRect(
       rect: rect,
       child: Semantics(
@@ -1317,18 +1449,21 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => unawaited(_showLine(index)),
-          child: Transform.rotate(
-            angle: line.radians,
+          child: Transform(
+            transform: transform,
+            alignment: Alignment.center,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: translated.isEmpty
                     ? Colors.transparent
+                    : usingInpainted
+                    ? adaptive.subtleBacking
                     : const Color(0xff102a3a),
-                border: translated.isEmpty
+                border: translated.isEmpty || usingInpainted
                     ? null
                     : Border.all(color: const Color(0xff2dd4bf), width: 1.5),
                 borderRadius: BorderRadius.circular(4),
-                boxShadow: translated.isEmpty
+                boxShadow: translated.isEmpty || usingInpainted
                     ? const []
                     : const [
                         BoxShadow(
@@ -1339,23 +1474,40 @@ class _OcrPageState extends State<OcrPage> with WidgetsBindingObserver {
                       ],
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: EdgeInsets.symmetric(
+                  horizontal: vertical ? 2 : 6,
+                  vertical: vertical ? 4 : 0,
+                ),
                 child: Align(
-                  alignment:
-                      line.textDirection == 'rtl' ||
-                          languageDirection(widget.target) == TextDirection.rtl
+                  alignment: vertical
+                      ? Alignment.topCenter
+                      : (line.textDirection == 'rtl' ||
+                            languageDirection(widget.target) ==
+                                TextDirection.rtl)
                       ? Alignment.centerRight
                       : Alignment.centerLeft,
                   child: Text(
-                    translated,
-                    maxLines: math.max(1, (height / fontSize).floor()),
+                    displayText,
+                    maxLines: vertical
+                        ? math.max(1, (height / (fontSize * 1.05)).floor())
+                        : math.max(1, (height / fontSize).floor()),
                     overflow: TextOverflow.ellipsis,
+                    textAlign: vertical ? TextAlign.center : TextAlign.start,
                     textDirection: languageDirection(widget.target),
                     style: TextStyle(
-                      color: Colors.white,
+                      color: usingInpainted ? adaptive.ink : Colors.white,
                       fontWeight: FontWeight.w700,
                       fontSize: fontSize,
-                      height: 1.0,
+                      height: vertical ? 1.05 : 1.0,
+                      shadows: usingInpainted
+                          ? [
+                              Shadow(
+                                color: adaptive.shadow,
+                                blurRadius: 2,
+                                offset: const Offset(0, 1),
+                              ),
+                            ]
+                          : null,
                     ),
                   ),
                 ),

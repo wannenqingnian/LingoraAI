@@ -478,4 +478,114 @@ Java_app_lingora_lingora_1ai_MainActivity_nativeRecognizeQwen3Asr(
     }
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeDenoiseGtcrn(
+    JNIEnv* env,
+    jobject,
+    jstring model_path,
+    jstring input_pcm_path,
+    jstring output_pcm_path) {
+    const SherpaOnnxOfflineSpeechDenoiser* denoiser = nullptr;
+    const SherpaOnnxDenoisedAudio* denoised = nullptr;
+    try {
+        const auto model = read_string(env, model_path);
+        const auto input_pcm = read_string(env, input_pcm_path);
+        const auto output_pcm = read_string(env, output_pcm_path);
+        if (model.empty() || input_pcm.empty() || output_pcm.empty()) {
+            throw std::runtime_error("GTCRN model, input PCM, and output PCM paths are required.");
+        }
+        auto samples = read_pcm16(input_pcm);
+
+        SherpaOnnxOfflineSpeechDenoiserConfig config{};
+        config.model.gtcrn.model = model.c_str();
+        config.model.num_threads = 2;
+        config.model.provider = "cpu";
+        config.model.debug = 0;
+
+        denoiser = SherpaOnnxCreateOfflineSpeechDenoiser(&config);
+        if (denoiser == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not load the GTCRN speech denoiser model.");
+        }
+        denoised = SherpaOnnxOfflineSpeechDenoiserRun(
+            denoiser,
+            samples.data(),
+            static_cast<int32_t>(samples.size()),
+            16000);
+        if (denoised == nullptr || denoised->samples == nullptr || denoised->n <= 0) {
+            throw std::runtime_error("GTCRN denoiser returned empty audio.");
+        }
+
+        std::ofstream out(output_pcm, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            throw std::runtime_error("Could not open output PCM path for GTCRN denoised audio.");
+        }
+        std::vector<int16_t> pcm16(static_cast<size_t>(denoised->n));
+        for (int32_t i = 0; i < denoised->n; ++i) {
+            float v = denoised->samples[i];
+            if (v > 1.0f) v = 1.0f;
+            if (v < -1.0f) v = -1.0f;
+            pcm16[static_cast<size_t>(i)] = static_cast<int16_t>(v * 32767.0f);
+        }
+        out.write(
+            reinterpret_cast<const char*>(pcm16.data()),
+            static_cast<std::streamsize>(pcm16.size() * sizeof(int16_t)));
+        if (!out) {
+            throw std::runtime_error("Failed writing GTCRN denoised PCM audio.");
+        }
+
+        SherpaOnnxDestroyDenoisedAudio(denoised);
+        SherpaOnnxDestroyOfflineSpeechDenoiser(denoiser);
+        speech_error.clear();
+        return JNI_TRUE;
+    } catch (const std::exception& error) {
+        speech_error = error.what();
+        if (denoised != nullptr) SherpaOnnxDestroyDenoisedAudio(denoised);
+        if (denoiser != nullptr) SherpaOnnxDestroyOfflineSpeechDenoiser(denoiser);
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_lingora_lingora_1ai_MainActivity_nativeRestorePunctuation(
+    JNIEnv* env,
+    jobject,
+    jstring model_path,
+    jstring text_arg) {
+    const SherpaOnnxOfflinePunctuation* punct = nullptr;
+    const char* result_text = nullptr;
+    try {
+        const auto model = read_string(env, model_path);
+        const auto input_text = read_string(env, text_arg);
+        if (model.empty()) {
+            throw std::runtime_error("Punctuation model path is required.");
+        }
+        if (input_text.empty()) {
+            speech_error.clear();
+            return response(env, "");
+        }
+
+        SherpaOnnxOfflinePunctuationConfig config{};
+        config.model.ct_transformer = model.c_str();
+        config.model.num_threads = 2;
+        config.model.provider = "cpu";
+        config.model.debug = 0;
+
+        punct = SherpaOnnxCreateOfflinePunctuation(&config);
+        if (punct == nullptr) {
+            throw std::runtime_error("sherpa-onnx could not load the CT-Transformer punctuation model.");
+        }
+        result_text = SherpaOfflinePunctuationAddPunct(punct, input_text.c_str());
+        std::string output = result_text != nullptr ? result_text : input_text;
+        if (result_text != nullptr) SherpaOfflinePunctuationFreeText(result_text);
+        SherpaOnnxDestroyOfflinePunctuation(punct);
+        speech_error.clear();
+        return response(env, output);
+    } catch (const std::exception& error) {
+        speech_error = error.what();
+        if (result_text != nullptr) SherpaOfflinePunctuationFreeText(result_text);
+        if (punct != nullptr) SherpaOnnxDestroyOfflinePunctuation(punct);
+        return nullptr;
+    }
+}
+
 #endif
