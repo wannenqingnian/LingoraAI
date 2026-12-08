@@ -42,8 +42,8 @@ Android 应用可在设备上合成朗读。中文使用 AISHELL-3，英文可�
 
 | 架构 | 文件 | 大小 | SHA-256 |
 | --- | --- | --- | --- |
-| x86_64 | `artifacts/android/lingora-android-x64-release-final.apk` | 71,461,472 字节 | `E9B952C9B0A964F86643D48097948A95897A260B145B141EEA391C7D9602B068` |
-| ARM64 | `artifacts/android/lingora-android-arm64-release-final.apk` | 68,030,598 字节 | `307766262EB0B23802CB9367EF04FBFBF41E6C8027697D56C0C628ECEA15ED85` |
+| x86_64 | `artifacts/android/lingora-android-x64-release-final.apk` | 71,462,064 字节 | `E6365C70A073226F92626EE2F19DE761CEE48F7806ABC02BC13C75D9F91FEAAA` |
+| ARM64 | `artifacts/android/lingora-android-arm64-release-final.apk` | 68,031,190 字节 | `5B5EFF71CA31C29F2E37ADEDD2F87F139B639CB3A5E27F1A21459D6817FB741C` |
 
 两个验收包均为 AOT 构建，使用 Android Debug 证书签名，通过 APK v2 签名和 `zipalign -c -p 4` 检查。模型权重由用户按需下载或导入。
 

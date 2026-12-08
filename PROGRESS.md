@@ -2,6 +2,13 @@
 
 产品验收依据见 [项目需求](项目需求，及目标文件.md)。
 
+## 2026-12-08 中韩语音：韩语 TTS 低/高精度双档与介绍（v0.1.16）
+
+- **背景**：中韩（zh↔ko）场景下原有清单缺韩语专用 TTS，韩语朗读只能落到 `supertonic-3`（多步流匹配，较慢）或系统 TTS；ASR 维持原有 SenseVoice / X-ASR。
+- **新增韩语快速档 TTS**：在 [speech_resources.json](apps/translator_app/assets/speech_resources.json) 与 [model_catalog.json](apps/translator_app/assets/model_catalog.json) 新增 `vits-mimic3-ko-kss-low`（Mimic3 KSS 韩语 VITS，`66,838,474` 字节，SHA-256 `F015D1D15A52ED00D6FE22757C5EF4A74283C53DAF829C838FA5C22616ED789C`，CC-BY-SA-4.0），单步合成、速度最快。
+- **低/高精度介绍**：[SpeechResource](packages/model_registry/lib/src/speech_resources.dart) 增加可选 `description` 字段；设置页音色下拉在 [settings_page.dart](apps/translator_app/lib/settings_page.dart) 追加展示介绍。Mimic3 标注「低精度：VITS 单步合成，速度最快」，Supertonic 3 标注「高精度：多语流匹配，音质更好但合成较慢」。
+- **版本号与校验**：`pubspec.yaml` 与 HarmonyOS 清单递增至 `0.1.16+17`；`dart analyze packages` 0 问题，`flutter analyze --no-pub --no-fatal-infos` 0 错误 0 警告（保留 2 条既有 info）；全量 35 份 Flutter 测试文件顺序执行全部通过（[local_engine_test.dart](apps/translator_app/test/local_engine_test.dart) 加载中断后单独重跑 4/4 通过）；x86_64（`71,462,064` 字节，`versionCode` 4017）与 ARM64（`68,031,190` 字节，`versionCode` 2017）拆分 Release APK 通过 v2 签名、`zipalign -c -p 4` 对齐与 0 模型权重校验。韩语模型为按需下载，未随包内嵌；中韩真实设备上的识别与朗读延迟仍待实测。
+
 ## 2026-12-06 翻译风格专业领域预设与高级偏好重构（v0.1.15）
 
 - **五大类 28 项专业领域预设与关键词检索**：重构 [translation_style_page.dart](apps/translator_app/lib/translation_style_page.dart)，新增「工程与制造」「医学与生命科学」「信息技术与互联网」「商科、法律与金融」「科研、教育与人文」五大类共 28 项行业预设及中英文关键词匹配（支持「通用（不限领域）」或按搜索词一键「使用自定义领域」），实现与任意翻译风格自由组合。

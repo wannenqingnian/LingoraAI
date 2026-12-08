@@ -1164,7 +1164,10 @@ class _SettingsPageState extends State<SettingsPage> {
         'male' => '男声',
         _ => '音色',
       };
-      choices[item.voice.id] = '${item.voice.name} · $gender';
+      final description = item.resource.description;
+      choices[item.voice.id] = description == null || description.isEmpty
+          ? '${item.voice.name} · $gender'
+          : '${item.voice.name} · $gender · $description';
     }
     final selected = choices.containsKey(preferences.voice)
         ? preferences.voice

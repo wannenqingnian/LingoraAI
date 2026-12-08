@@ -74,6 +74,7 @@ class SpeechResource {
     this.lexiconResourceId,
     this.ttsFiles = const [],
     this.streaming = false,
+    this.description,
     this.asrFiles = const ['model.int8.onnx', 'tokens.txt'],
   });
 
@@ -97,6 +98,7 @@ class SpeechResource {
   final String? lexiconResourceId;
   final List<String> ttsFiles;
   final bool streaming;
+  final String? description;
   final List<String> asrFiles;
 
   static SpeechResource fromJson(Map<String, dynamic> json) => SpeechResource(
@@ -123,6 +125,7 @@ class SpeechResource {
     lexiconResourceId: json['lexiconResourceId'] as String?,
     ttsFiles: (json['ttsFiles'] as List?)?.cast<String>() ?? const [],
     streaming: json['streaming'] as bool? ?? false,
+    description: json['description'] as String?,
     asrFiles:
         (json['asrFiles'] as List?)?.cast<String>() ??
         const ['model.int8.onnx', 'tokens.txt'],

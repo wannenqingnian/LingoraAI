@@ -121,6 +121,7 @@
     {
       "id": "supertonic-3-int8",
       "name": "Supertonic 3 · INT8",
+      "description": "高精度：多语流匹配，音质更好但合成较慢。",
       "publisher": "Supertone / k2-fsa",
       "license": "OpenRAIL-M",
       "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2",
@@ -172,6 +173,32 @@
         "unicode_indexer.bin",
         "voice.bin"
       ],
+      "verified": true
+    },
+    {
+      "id": "vits-mimic3-ko-kss-low",
+      "name": "Mimic3 韩语 KSS · 低精度（快速）",
+      "description": "低精度：VITS 单步合成，速度最快，适合实时朗读。",
+      "type": "tts",
+      "publisher": "Mimic3 / k2-fsa",
+      "engine": "sherpa-onnx",
+      "license": "CC-BY-SA-4.0 (Mimic3); Apache-2.0 (sherpa-onnx release)",
+      "source": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models",
+      "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-mimic3-ko_KO-kss_low.tar.bz2",
+      "archive": "vits-mimic3-ko_KO-kss_low.tar.bz2",
+      "sha256": "F015D1D15A52ED00D6FE22757C5EF4A74283C53DAF829C838FA5C22616ED789C",
+      "sizeBytes": 66838474,
+      "languages": ["ko"],
+      "speakerId": 0,
+      "voices": [
+        {
+          "id": "ko-kss-low-female",
+          "name": "KSS 韩语女声",
+          "gender": "female",
+          "speakerId": 0
+        }
+      ],
+      "ttsFiles": ["ko_KO-kss_low.onnx", "tokens.txt"],
       "verified": true
     },
     {
